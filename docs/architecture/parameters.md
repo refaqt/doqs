@@ -67,6 +67,25 @@ file an empty `basis` keeps the one from `default.csv`; fill it when the reason 
 - All param files are committed to Git — diffs show parameter changes clearly.
 - The active `cad/params.csv` is **generated** by `resolve_params.py` and is `.gitignore`d.
 
+### Values that come from a bought part
+
+Every value that a part we make takes from a bought part (a hole pitch, a height, a gap) is a
+parameter row with:
+
+- a **generic** alias that names the job, not the brand: `guide_block_hole_pitch`, not
+  `qeh15_hole_pitch`;
+- `basis` `catalogue` and, as `source`, the library reference and the data sheet page.
+
+The sketches use the alias. **A sketch never holds a typed catalogue number.** The build records
+typed numbers in the fingerprint, and `validate_cad.py` warns when one equals a `catalogue` value
+of the module and names the alias to link (an error with `--strict-parametric`).
+
+When the bought part has more than one approved brand, each brand's role module has a sparse
+override file, `cad/params/options/<realisation>.csv`, with the values that differ.
+`resolve_params.py --configuration <name>` merges them after the model. See
+[variants.md](../variants.md#option-overrides-from-realisations) and
+[From requirements to CAD](../requirements-to-cad.md).
+
 ### `cad_sync_params.py` — Sync Script
 
 A **doqs script, not a per-module copy** — the same arrangement as

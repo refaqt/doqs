@@ -34,7 +34,7 @@ KINDS = (
 
 #: Words that may stand before the keyword of a statement.
 _MODIFIERS = ("private", "public", "protected", "abstract", "ref", "readonly",
-              "derived", "variation", "individual", "end")
+              "derived", "variation", "variant", "individual", "end")
 
 _NAME = r"(?:[A-Za-z_]\w*|'[^']*')"
 _QNAME = rf"{_NAME}(?:::{_NAME})*"
@@ -43,7 +43,9 @@ _HEAD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("package", re.compile(rf"^package\s+(?P<name>{_NAME})")),
     ("import", re.compile(r"^import\s+(?P<name>\S.*?)\s*$")),
     ("port_def", re.compile(rf"^port\s+def\s+(?P<name>{_NAME})")),
-    ("part_def", re.compile(rf"^part\s+def\s+(?P<name>{_NAME})")),
+    ("part_def", re.compile(
+        rf"^part\s+def\s+(?P<name>{_NAME})"
+        rf"(?:\s*(?::>|\bspecializes\b)\s*(?P<specialises>{_QNAME}))?")),
     ("requirement_def", re.compile(
         rf"^requirement\s+def\s*(?:<\s*(?P<short>{_NAME})\s*>)?\s*(?P<name>{_NAME})?")),
     ("enum_def", re.compile(rf"^enum\s+def\s+(?P<name>{_NAME})")),
@@ -57,6 +59,7 @@ _HEAD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _USAGE = re.compile(
     rf"^(?P<kind>part|port|attribute|requirement|subject|enum)\s+"
     rf"(?P<redef>:>>\s*)?(?P<name>{_NAME})?"
+    rf"(?:\s*:>\s*(?P<subsets>{_QNAME}))?"
     rf"(?:\s*:\s*(?P<conj>~)?\s*(?P<type>{_QNAME}))?"
     rf"(?:\s*=\s*(?P<value>.+?))?\s*$"
 )
@@ -79,6 +82,12 @@ class Node:
     conjugated: bool = False
     redefines: bool = False
     value: str | None = None
+    #: Words before the keyword that mean something: ``abstract``,
+    #: ``variation``, ``variant``. Visibility words are left out.
+    modifiers: tuple[str, ...] = ()
+    #: The general definition a ``part def`` specialises (``:>``), or the
+    #: feature a usage subsets.
+    specialises: str | None = None
     head: str = ""
     start: int = 0
     end: int = 0
@@ -190,16 +199,23 @@ def _line_indent(text: str, pos: int) -> str:
     return text[line_start:i]
 
 
-def _strip_modifiers(head: str) -> str:
+_KEPT_MODIFIERS = ("abstract", "variation", "variant")
+
+
+def _strip_modifiers(head: str) -> tuple[str, tuple[str, ...]]:
+    """The head without its leading modifiers, and the modifiers worth keeping."""
     words = head.split()
+    kept: list[str] = []
     while words and words[0] in _MODIFIERS and len(words) > 1:
-        words.pop(0)
-    return " ".join(words)
+        word = words.pop(0)
+        if word in _KEPT_MODIFIERS:
+            kept.append(word)
+    return " ".join(words), tuple(kept)
 
 
 def _classify(node: Node) -> None:
     head = " ".join(node.head.split())
-    head = _strip_modifiers(head)
+    head, node.modifiers = _strip_modifiers(head)
     for kind, pattern in _HEAD_PATTERNS:
         m = pattern.match(head)
         if not m:
@@ -211,6 +227,8 @@ def _classify(node: Node) -> None:
             node.name = groups["name"] if kind == "import" else groups["name"].strip("'")
         if groups.get("short"):
             node.short_name = groups["short"].strip("'")
+        if groups.get("specialises"):
+            node.specialises = groups["specialises"]
         if kind in ("connect", "bind"):
             node.name = None
             node.value = f"{groups['a'].strip()} {'to' if kind == 'connect' else '='} {groups['b'].strip()}"
@@ -223,6 +241,7 @@ def _classify(node: Node) -> None:
         node.conjugated = bool(m.group("conj"))
         node.type_name = m.group("type")
         node.value = m.group("value")
+        node.specialises = m.group("subsets")
         return
     node.kind = "other"
     node.name = head.split(" ")[0] if head else None
@@ -374,12 +393,20 @@ def parts(root: Node) -> list[dict]:
             "name": node.name,
             "doc": node.doc,
             "package": path_of(node.parent) if node.parent else "",
+            "abstract": "abstract" in node.modifiers,
+            "specialises": node.specialises,
             "ports": [
                 {"name": p.name, "type": p.type_name, "conjugated": p.conjugated}
                 for p in node.of_kind("port")
             ],
             "usages": [
-                {"name": u.name, "type": u.type_name} for u in node.of_kind("part")
+                {"name": u.name, "type": u.type_name,
+                 "variation": "variation" in u.modifiers,
+                 "variants": [
+                     {"name": v.name, "type": v.type_name}
+                     for v in u.of_kind("part") if "variant" in v.modifiers
+                 ]}
+                for u in node.of_kind("part")
             ],
             "connections": [c.value for c in node.of_kind("connect")],
         })
@@ -523,15 +550,25 @@ def add_port_def(text: str, package: str, name: str, doc: str | None = None,
 
 
 def add_part_def(text: str, package: str, name: str, doc: str | None = None,
-                 ports: tuple[tuple[str, str, bool], ...] = ()) -> str:
-    """Add ``part def <name>`` with ``ports`` as ``(name, type, conjugated)``."""
+                 ports: tuple[tuple[str, str, bool], ...] = (), *,
+                 abstract: bool = False, specialises: str | None = None) -> str:
+    """Add ``part def <name>`` with ``ports`` as ``(name, type, conjugated)``.
+
+    ``abstract`` writes ``abstract part def``: a generic part for a job that
+    any approved brand may fill. ``specialises`` writes ``part def <name> :>
+    <general>``: a brand part that fills that job. See
+    docs/requirements-to-cad.md.
+    """
     root = parse(text)
     scope = _require(root, package, ("package", "root"))
     if scope.child("part_def", name):
         return text
     inner = _doc_snippet(doc)
     inner += "".join(f"    port {p} : {'~' if c else ''}{t};\n" for p, t, c in ports)
-    snippet = f"part def {name} {{\n{inner}}}"
+    head = f"{'abstract ' if abstract else ''}part def {name}"
+    if specialises:
+        head += f" :> {specialises}"
+    snippet = f"{head} {{\n{inner}}}"
     defs = scope.of_kind("part_def")
     if defs:
         return insert_into_body(text, scope, snippet, after=defs[-1])

@@ -12,7 +12,13 @@ all three and reports where they disagree:
   the same type;
 - a `[[part]]` or `[[bought-part]]` whose `sysml` names no part def;
 - a port on a part whose file has no frame `IF_<port>`, and a frame with no
-  port.
+  port;
+- a generic part (an `abstract part def`, or a part def that another one
+  specialises with `:>`) whose name or doc names a brand of a mounted parts
+  library. A generic part names the job; only the realisations in
+  `architecture/realisations.sysml` name a brand
+  (docs/requirements-to-cad.md). Standards bodies and `generic` are not
+  brands here: a job may cite ISO 8734.
 
 Everything is a warning by default, so a machine's CI stays green when its
 doqs pin moves. `--strict-interfaces` turns the findings into failures.
@@ -21,6 +27,7 @@ Reads only; never writes.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -68,7 +75,122 @@ def _part_files(root: Path, module_dir: Path, data: dict) -> dict[str, Path | No
     return files
 
 
-def check_module(root: Path, module_dir: Path) -> list[str]:
+#: Library folders that are not a maker. A generic part may name them.
+NOT_A_BRAND = frozenset({"generic", "iso", "din", "en", "iec", "ansi", "asme", "jis", "nema"})
+
+#: The one file where a brand belongs. See docs/requirements-to-cad.md.
+REALISATIONS_FILE = "realisations.sysml"
+
+
+def library_brands(root: Path) -> dict[str, str]:
+    """``{word: brand folder}`` for every brand of every mounted parts library.
+
+    The words are the folder name (``hiwin``) and the first word of
+    ``[brand] name`` (``HIWIN GmbH`` -> ``hiwin``), in lower case, plus a word
+    in brackets (``... (LAMOTION)`` -> ``lamotion``).
+    """
+    words: dict[str, str] = {}
+    for mount in mounted_libraries(root):
+        brands_dir = root / mount / "modules"
+        if not brands_dir.is_dir():
+            continue
+        for brand_okh in sorted(brands_dir.glob("*/okh.toml")):
+            slug = brand_okh.parent.name
+            if slug in NOT_A_BRAND:
+                continue
+            words[slug.lower()] = slug
+            try:
+                name = str(okh_rules.load(brand_okh.read_text(encoding="utf-8")).get("brand", {}).get("name", ""))
+            except okh_rules.OkhError:
+                name = ""
+            first = re.findall(r"[A-Za-z0-9]+", name)[:1]
+            bracketed = re.findall(r"\(([A-Za-z0-9]+)\)", name)
+            for word in first + bracketed:
+                if len(word) > 2 and word.lower() not in NOT_A_BRAND:
+                    words.setdefault(word.lower(), slug)
+    return words
+
+
+def _words(text: str) -> set[str]:
+    """Lower-case words of a name or a sentence; ``HiwinQe15Guide`` -> hiwin, qe15, guide."""
+    found = set()
+    for token in re.findall(r"[A-Za-z0-9]+", text or ""):
+        found.add(token.lower())
+        for part in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z0-9]+", token):
+            found.add(part.lower())
+    return found
+
+
+def generic_part_findings(root: Path, trees: list[tuple[Path, sysml_rules.Node]],
+                          brands: dict[str, str]) -> list[str]:
+    """A generic part must not name a brand. Warn first (ADR-018)."""
+    if not brands:
+        return []
+    general = set()
+    for _, tree in trees:
+        for node in sysml_rules.walk(tree):
+            if node.kind == "part_def" and node.specialises:
+                general.add(node.specialises.split("::")[-1])
+    findings = []
+    for path, tree in trees:
+        if path.name == REALISATIONS_FILE:
+            continue
+        rel = path.relative_to(root).as_posix()
+        for node in sysml_rules.walk(tree):
+            if node.kind != "part_def" or not node.name:
+                continue
+            if "abstract" not in node.modifiers and node.name not in general:
+                continue
+            hits = sorted({brands[w] for w in (_words(node.name) | _words(node.doc or "")) if w in brands})
+            if hits:
+                findings.append(
+                    f"{rel}: generic part {node.name} names the brand {', '.join(hits)}. Name the job "
+                    f"here and put the brand part in {REALISATIONS_FILE} (docs/requirements-to-cad.md)")
+    return findings
+
+
+def brand_parts_without_job(root: Path, trees: list[tuple[Path, sysml_rules.Node]],
+                            data: dict, brands: dict[str, str]) -> list[str]:
+    """A part we buy whose part def names its brand but fills no generic job.
+
+    That is the shape this check exists for: ``part def GuideRail`` with a
+    doc that says "HIWIN EGR15U". A part def counts as bought when a
+    ``[[bought-part]]`` points at it, or when no ``[[part]]`` (a part we make)
+    does and its name or doc names a brand. Warn, and name the fix.
+    """
+    if not brands:
+        return []
+    own = {str(e.get("sysml")) for e in data.get("part", []) or [] if e.get("sysml")}
+    bought = {}
+    for entry in data.get("bought-part", []) or []:
+        name = str(entry.get("sysml") or "")
+        brand = str(entry.get("part") or "").partition(":")[2].partition("/")[0]
+        if name and brand in brands.values():
+            bought[name] = brand
+    findings = []
+    for path, tree in trees:
+        if path.name == REALISATIONS_FILE:
+            continue
+        rel = path.relative_to(root).as_posix()
+        for node in sysml_rules.walk(tree):
+            if node.kind != "part_def" or not node.name or node.name in own:
+                continue
+            if node.specialises or "abstract" in node.modifiers:
+                continue
+            named = sorted({brands[w] for w in (_words(node.name) | _words(node.doc or "")) if w in brands})
+            if node.name in bought:
+                named = sorted(set(named) | {bought[node.name]})
+            elif not named:
+                continue
+            findings.append(
+                f"{rel}: part def {node.name} describes one brand's part ({', '.join(named)}) "
+                f"and fills no generic job. If another brand could fill it, make an abstract part def "
+                f"for the job and put the brand part in {REALISATIONS_FILE} with :> "
+                "(docs/requirements-to-cad.md)")
+    return findings
+
+
+def check_module(root: Path, module_dir: Path, brands: dict[str, str] | None = None) -> list[str]:
     """Findings for one module, as ``<path>: <problem>`` lines."""
     findings: list[str] = []
     okh = module_dir / "okh.toml"
@@ -90,6 +212,18 @@ def check_module(root: Path, module_dir: Path) -> list[str]:
                     findings.append(f"{rel}: port def {node.name} has no version suffix like _v1")
             elif node.kind == "part_def" and node.name:
                 parts[node.name] = node
+    # A job may live in a child role module (`doqs scaffold role`). Its part
+    # defs and port defs count here; its own findings are reported when the
+    # role module itself is checked.
+    for role_okh in sorted((module_dir / "modules").glob("*/okh.toml")):
+        if "role" not in okh_rules.load(role_okh.read_text(encoding="utf-8")):
+            continue
+        for path in sorted((role_okh.parent / "architecture").glob("*.sysml")):
+            for node in sysml_rules.walk(sysml_rules.parse(path.read_text(encoding="utf-8"))):
+                if node.kind == "port_def" and node.name:
+                    port_defs.setdefault(node.name, path)
+                elif node.kind == "part_def" and node.name:
+                    parts.setdefault(node.name, node)
     imported = set()
     for path, tree in trees:
         for node in sysml_rules.walk(tree):
@@ -116,6 +250,8 @@ def check_module(root: Path, module_dir: Path) -> list[str]:
         node = parts.get(name)
         if node is None or file is None or not file.is_file():
             continue
+        if node.specialises:
+            continue  # a realisation: its frames live in the role document
         labels = {label for _, label in read_frames(file)}
         rel_file = file.relative_to(root).as_posix() if file.is_relative_to(root) else str(file)
         wanted = {ir.frame_label(p.name): p.name for p in node.of_kind("port") if p.name}
@@ -155,6 +291,11 @@ def check_module(root: Path, module_dir: Path) -> list[str]:
         for name, version in okh_rules.interface_entries(okh.read_text(encoding="utf-8"), key):
             if not any(ir.okh_matches(pd, name, version) for pd in port_defs) and not wildcard_imports:
                 findings.append(f"{rel_okh}: [[{key}]] {name} {version} has no port def {name}_v{version.split('.')[0]}")
+
+    # Generic parts name the job, never a brand.
+    brands = library_brands(root) if brands is None else brands
+    findings.extend(generic_part_findings(root, trees, brands))
+    findings.extend(brand_parts_without_job(root, trees, data, brands))
     return findings
 
 
@@ -166,9 +307,10 @@ def main(argv: list[str] | None = None) -> int:
     root = args.root.resolve() if args.root else repo_root_from_script()
     findings: list[str] = []
     modules = module_dirs(root)
+    brands = library_brands(root)
     for module_dir in modules:
         try:
-            findings.extend(check_module(root, module_dir))
+            findings.extend(check_module(root, module_dir, brands))
         except (okh_rules.OkhError, OSError) as exc:
             findings.append(f"{module_dir.relative_to(root).as_posix()}: {exc}")
     if not findings:

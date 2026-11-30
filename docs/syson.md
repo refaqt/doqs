@@ -74,6 +74,15 @@ Homepage download is a valid **backup of diagrams** on your machine. It is
 not the DOQS source of truth. Diagrams live in the local Docker volume;
 shared review uses `architecture/*.sysml`.
 
+## Generic parts and variations
+
+Since ADR-024, a module can use `abstract part def`, specialisation (`:>`), and
+`variation` / `variant` to keep more than one brand of a bought part (see
+[From requirements to CAD](requirements-to-cad.md)). These are standard SysML v2.
+**Untested in SysON:** nobody has yet opened such a file in SysON and saved it back. Before you
+rely on SysON for `configurations.sysml`, open it, save it, and review `git diff`. Record the
+result here.
+
 ## Troubleshooting
 
 - **`Docker is not installed`:** follow the Once section above.

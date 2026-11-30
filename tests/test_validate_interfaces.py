@@ -51,7 +51,8 @@ class TestInterfaceGate(unittest.TestCase):
         install_module.install_module(self.root, "compact-stage")
         self.module = Path("modules/compact-stage")
         install_module.install_part(self.root, self.module, "base", no_cad=True)
-        use_part.use_part(self.root, self.module, "stoq:hiwin/hgr-rail#HGR20R500", usages=["referenceRail"])
+        use_part.use_part(self.root, self.module, "stoq:hiwin/hgr-rail#HGR20R500", usages=["referenceRail"],
+                          job="GuideRail")
         add_interface.add_interface(self.root, self.module, "RailMount", "base.referenceRailMount",
                                     "referenceRail.baseMount", outside="provides", frames=False)
         self.base = self.root / self.module / "cad" / "parts" / "base" / "base.FCStd"
@@ -63,9 +64,9 @@ class TestInterfaceGate(unittest.TestCase):
     def test_a_consistent_module_passes(self):
         _write_fcstd(self.base, ["IF_reference_rail_mount"])
         findings = validate_interfaces.check_module(self.root, self.root / self.module)
-        # The rail's wrapper in the fixture library has no frame: the only finding.
-        self.assertEqual([f for f in findings if "parts/base/" in f or "compact-stage.sysml" in f], [])
-        self.assertTrue(all("HGR20R500.FCStd" in f for f in findings), findings)
+        # The rail is a generic GuideRail; the HIWIN rail only specialises it,
+        # so its frames live in a role document, not in the library wrapper.
+        self.assertEqual(findings, [])
 
     def test_missing_frame_wrong_frame_and_bad_mirror_are_found(self):
         _write_fcstd(self.base, ["IF_rail_reference"])  # the old hand-written name

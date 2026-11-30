@@ -18,6 +18,7 @@ printed command later.
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -425,6 +426,119 @@ def install_family(library: Path, brand: str, family: str, *, name: str | None =
 
 
 # --------------------------------------------------------------------------
+# A role: a job that a bought part fills, with one realisation per brand
+# --------------------------------------------------------------------------
+
+def role_package(slug: str) -> str:
+    """The SysML package of a role module: ``linear-guide`` -> ``LinearGuideRole``."""
+    return f"{pascal_case(slug)}Role"
+
+
+def install_role(root: Path, parent: Path, slug: str, *, job: str, part: str,
+                 realisation: str, library: str = "modules/stoq", name: str | None = None,
+                 function: str | None = None, licensor: str | None = None,
+                 dry_run: bool = False) -> Report:
+    """Create ``<parent>/modules/<slug>/``: a role module for one job.
+
+    It holds the job, not the product (docs/requirements-to-cad.md):
+    ``okh.toml`` with ``[role]`` and one ``[[role.realisation]]``, a SysML file
+    with ``abstract part def <job>``, and ``realisations.sysml`` with the first
+    brand part that specialises it. No ``cad/params/default.csv``: the
+    parameters belong to the parent; a brand's overrides go in
+    ``cad/params/options/<realisation>.csv`` here.
+    """
+    report = Report("scaffold role", root=str(root), dry_run=dry_run)
+    if not validate_module_slug(slug):
+        report.fail(f"{slug!r} is not a module slug (kebab-case, like linear-guide)")
+        return report
+    if not validate_module_slug(realisation):
+        report.fail(f"realisation {realisation!r} must be kebab-case, like hiwin")
+        return report
+    if not re.fullmatch(r"[A-Z][A-Za-z0-9]*", job):
+        report.fail(f"--job {job!r} must be a PascalCase part def name, like LinearGuide")
+        return report
+    ref = part.partition(":")[2] if ":" in part else part
+    if "/" not in ref or "#" not in ref:
+        report.fail(f"--part {part!r} must look like <brand>/<family>#<part number>")
+        return report
+    parent_dir = (root / parent).resolve()
+    parent_okh = parent_dir / "okh.toml"
+    if not parent_okh.is_file():
+        report.fail(f"no okh.toml at {parent_dir}")
+        return report
+    module = parent_dir / "modules" / slug
+    name = name or title_case(slug)
+    function = function or f"{name}: the job. Describe what it does, not which brand does it."
+    repo_url = _repo_url(parent_okh, slug)
+    # "Role" on the package keeps it apart from the job's part def:
+    # LinearGuideRole::LinearGuide, not LinearGuide::LinearGuide.
+    package = role_package(slug)
+    brand, family = ref.split("#", 1)[0].split("/", 1)
+    brand_def = pascal_case(f"{brand}-{family}")
+
+    manifest = okh_rules.render_manifest({
+        "okhv": "OKH-LOSHv1.0", "name": name, "repo": repo_url, "version": "0.1.0",
+        "license": HARDWARE_LICENSE, "licensor": _licensor(parent_okh, licensor),
+        "function": function,
+    }, comment=(f"Role {slug}: a job that a bought part fills. The brand is one line below.\n"
+                "See doqs/docs/requirements-to-cad.md and doqs/docs/roles.md."))
+    manifest += (
+        "\n[role]\n"
+        f"library  = \"{library}\"\n"
+        f"selected = \"{ref}\"\n"
+        "# Parts checked against the requirements of this job and found acceptable.\n"
+        f"approved = [\"{ref}\"]\n"
+        "\n# One brand design that stays buildable. Add one per approved brand.\n"
+        "[[role.realisation]]\n"
+        f"name  = \"{realisation}\"\n"
+        f"parts = [\"{ref}\"]\n"
+        f"# params   = \"cad/params/options/{realisation}.csv\"\n"
+        f"# document = \"cad/{slug}-{realisation}.FCStd\"\n"
+        "\n# The interface the job needs, written from our side. Every approved part\n"
+        "# must provide it: [[consumes-interface]] name = \"...\", version = \"1.0\".\n"
+    )
+    _write(report, module / "okh.toml", manifest, dry_run)
+    _write(report, module / "README.md",
+           f"# {name}\n\n{function}\n\nA role module: see `doqs/docs/requirements-to-cad.md`.\n",
+           dry_run)
+    generic = (
+        f"// {name}: the job, named without a brand. Requirements and interfaces\n"
+        f"// go on the generic part. The brand parts are in realisations.sysml.\n"
+        f"package {package} {{\n"
+        + "".join(f"    private import {target};\n" for target in DEFAULT_IMPORTS)
+        + f"\n    abstract part def {job} {{\n"
+        f"        doc /* {function} */\n"
+        f"    }}\n}}\n"
+    )
+    _write(report, module / "architecture" / f"{slug}.sysml", generic, dry_run)
+    realisations = (
+        f"// The brand parts that fill {job}. Only this file names a brand.\n"
+        f"package {package}Realisations {{\n"
+        f"    private import {package}::*;\n\n"
+        f"    part def {brand_def} :> {job} {{\n"
+        f"        doc /* Bought: {ref}. Set the values that differ with :>>. */\n"
+        f"    }}\n}}\n"
+    )
+    _write(report, module / "architecture" / "realisations.sysml", realisations, dry_run)
+    target = module / "cad" / "params" / "options"
+    if not target.is_dir():
+        if not dry_run:
+            target.mkdir(parents=True, exist_ok=True)
+            (target / ".gitkeep").write_text("", encoding="utf-8")
+        report.wrote(target / ".gitkeep")
+
+    parent_text = parent_okh.read_text(encoding="utf-8")
+    new_text = okh_rules.append_table(parent_text, "[[hasComponent]]",
+                                      {"component": _component_url(repo_url)})
+    _edit(report, parent_okh, new_text, dry_run)
+    report.facts.update({"module": report.rel(module), "package": package, "job": job,
+                         "realisation": brand_def})
+    report.then(f"Type the usages in the parent by the job: part guide : {job};")
+    report.then("Draw the role document with its IF_ frames, then `doqs check`.")
+    return report
+
+
+# --------------------------------------------------------------------------
 # Command line
 # --------------------------------------------------------------------------
 
@@ -451,6 +565,17 @@ def main(argv: list[str] | None = None) -> int:
     part.add_argument("--no-cad", action="store_true", help="Do not start FreeCAD")
     part.add_argument("--freecad", default=None, help="FreeCAD binary")
     part.add_argument("--mode", default="auto", choices=freecad_rules.MODES)
+
+    role = subs.add_parser("role", help="A role module: a job that a bought part fills")
+    role.add_argument("parent", type=Path, help="Parent module, relative to the root")
+    role.add_argument("slug", help="Role slug, like linear-guide")
+    role.add_argument("--job", required=True, help="Generic part def, like LinearGuide")
+    role.add_argument("--part", required=True, help="First approved part: <brand>/<family>#<part number>")
+    role.add_argument("--realisation", required=True, help="Name of its brand design, like hiwin")
+    role.add_argument("--library", default="modules/stoq", help="Library path (default: modules/stoq)")
+    role.add_argument("--name", default=None)
+    role.add_argument("--function", default=None)
+    role.add_argument("--licensor", default=None)
 
     brand = subs.add_parser("brand", help="A new brand in a parts library")
     brand.add_argument("brand")
@@ -479,6 +604,10 @@ def main(argv: list[str] | None = None) -> int:
         report = install_part(root, args.module, args.part, name=args.name, sysml=args.sysml,
                               usage=args.usage, no_cad=args.no_cad, freecad=args.freecad,
                               mode=args.mode, dry_run=args.dry_run)
+    elif args.what == "role":
+        report = install_role(root, args.parent, args.slug, job=args.job, part=args.part,
+                              realisation=args.realisation, library=args.library, name=args.name,
+                              function=args.function, licensor=args.licensor, dry_run=args.dry_run)
     elif args.what == "brand":
         library = (args.library or root).resolve()
         report = install_brand(library, args.brand, name=args.name, website=args.website,

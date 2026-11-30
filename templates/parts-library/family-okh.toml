@@ -17,9 +17,11 @@ website = "https://www.hiwin.tw"
 cad-terms = "https://www.hiwin.tw/terms-of-use"
 redistribute = false
 
-# Declare an interface where the family has a real mechanical one. A role in a
-# machine names the interface it needs, and validation refuses a selection that
-# does not provide it -- which is what lets a brand swap stay safe.
+# Declare an interface where the family has a real mechanical one. It is
+# REQUIRED for a family whose parts fill a role (a guide, an encoder, a motor):
+# a role names the interface it needs, and validation refuses a selection that
+# does not provide it -- which is what lets a brand swap stay safe. Name it
+# after the job, never the brand (see doqs/docs/requirements-to-cad.md).
 [[provides-interface]]
 name = "LinearGuide20MountInterface"
 version = "1.0"

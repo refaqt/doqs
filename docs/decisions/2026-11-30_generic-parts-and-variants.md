@@ -1,7 +1,7 @@
 # ADR-024 — Generic parts from requirements to CAD, and variants by brand
 
 - **Date:** 2026-11-30
-- **Status:** Proposed
+- **Status:** Accepted
 - **Extends:** [ADR-005 role modules](2026-09-18_role-modules.md),
   [ADR-003 product families](2026-09-15_product-family-variants.md)
 - **Works with:** [ADR-004 parts library](2026-09-18_parts-library.md),
@@ -201,6 +201,31 @@ whether the gap and hole positions match, must be checked against both data shee
 | Close the ADR-005 FreeCAD spike, with the compact stage guide as the test case | `tests/`, ADR-005 | Proof |
 | Warn when an abstract `part def` names a brand that is in the parts library | new check, warning first | Check |
 | Warn when a sketch value equals a `catalogue` value of a bought part but is not linked to it | fingerprint check, warning first | Check |
+
+## Changed on acceptance
+
+The implementation changed four details of this record. The guide
+[From requirements to CAD](../requirements-to-cad.md) describes the result.
+
+- **A role is always its own module**, also inside a family: `modules/<family-module>/modules/<job>/`.
+  This reuses the role module of ADR-005 and its checks. The role document is that module's
+  `cad/<job>.FCStd`, not `cad/roles/<job>/<job>.FCStd` (section 6). The fallback is
+  `cad/<job>-<realisation>.FCStd`.
+- **Override files live in the role module**: `cad/params/options/<realisation>.csv`, not in the
+  parent (section 5). They override the parameters of the module that owns
+  `cad/params/default.csv`.
+- **The manifest keys** are `[[role.realisation]]` (`name`, `parts`, `params`, `document`) in the
+  role module, and `[[configuration]]` (`name`, `model`, `options`) in the module that owns the
+  parameters. An option is written `<role>#<realisation>`.
+- **Realisations stay in the role module's `architecture/realisations.sysml`** until the parts
+  library can carry SysML.
+- **The role's SysML package is `<Job>Role`** (`LinearGuideRole`), so it does not share a name with
+  the job's part def. `doqs scaffold role` writes a role module this way, and `doqs use-part --job`
+  and `doqs add-interface` write into it when it exists.
+- **The two warnings** are in `validate_interfaces.py` (a generic part, or a bought part's part
+  def, that names a brand) and in `validate_cad.py` (a typed sketch size equal to a `catalogue`
+  parameter; whole numbers below 10 are skipped, because they match by chance). The second reads
+  the lines the fingerprint already stores, so the fingerprint format did not change.
 
 ## Consequences
 

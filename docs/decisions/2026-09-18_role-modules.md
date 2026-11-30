@@ -181,6 +181,11 @@ change*. For a role, you have another way: you wrote the part number yourself.
 
 ### Open question: the FreeCAD spike
 
+> **2026-11-30:** this question continues in
+> [ADR-024](2026-11-30_generic-parts-and-variants.md), section 6, with the compact stage guide as
+> the test case. ADR-024 also allows a role inside a family module and more than one realisation
+> per role.
+
 Build a small test with two brands of the same rail and a parent that joins only
 to a role's datums. Swap the brand and confirm the parent holds. Record the
 result here. If it does not hold, the fallback is one role document per brand

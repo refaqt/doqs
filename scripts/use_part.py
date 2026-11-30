@@ -2,8 +2,8 @@
 
     python doqs/scripts/use_part.py --module modules/compact-stage \\
         --part stoq:hiwin/hgl-block#HGL15CAZBC+E2 --qty 4 --name "Guide block" \\
-        --category MEC [--sysml GuideBlock] [--usages blockFrontLeft,blockFrontRight] \\
-        [--bump-pin merged|<sha>] [--generate]
+        --category MEC --job GuideBlock [--sysml HiwinHglBlock] \\
+        [--usages blockFrontLeft,blockFrontRight] [--bump-pin merged|<sha>] [--generate]
 
 `doqs use-part` runs the same thing. In order:
 
@@ -17,7 +17,16 @@
    brand, the part number, the mass and spec from the library, and the
    reference in the `part` cell. A row for the same reference is left alone.
 4. Add `[[bought-part]] bom, part, sysml` to `okh.toml`.
-5. Add `part def <Sysml>` and one usage per name to `architecture/<module>.sysml`.
+5. With `--job`, the way docs/requirements-to-cad.md asks for. When a role
+   module `modules/<job in kebab-case>/` exists (`doqs scaffold role`), the
+   job lives there: the brand part goes into its `realisations.sysml`, and
+   the module imports the role's package. Otherwise add
+   `abstract part def <Job>` to `architecture/<module>.sysml`, with a doc that
+   names no brand, and one usage per name typed by the job. Add the brand part
+   as `part def <Sysml> :> <Job>` to `architecture/realisations.sysml`. Then a
+   second brand is one more realisation, and nothing that uses the job moves.
+   Without `--job`, add a plain `part def <Sysml>` and the usages, as before,
+   and warn: that part def names a brand where the design needs a job.
 6. With `--generate`, run `doqs generate`.
 
 Ports, connections and frames come from `doqs add-interface`.
@@ -33,6 +42,7 @@ import install_module
 import okh_rules
 import sysml_rules
 from naming_rules import BOM_HEADERS, BOM_ID, BOM_PREFIXES, LIBRARY_PART_REF, repo_root_from_script
+from add_interface import role_module
 from report_rules import Report
 from validate_variants import library_part, mounted_libraries
 
@@ -102,6 +112,7 @@ def next_bom_id(rows: list[dict], prefix: str) -> str:
 def use_part(root: Path, module: Path, part: str, *, qty: str = "1", name: str | None = None,
              category: str = "MEC", unit: str = "pc", equiv_class: str = "", notes: str = "",
              sysml: str | None = None, usages: list[str] | None = None, library: str | None = None,
+             job: str | None = None,
              bump: str | None = None, allow_unmerged: bool = False, generate: bool = False,
              dry_run: bool = False) -> Report:
     report = Report("use-part", root=str(root), dry_run=dry_run)
@@ -146,8 +157,16 @@ def use_part(root: Path, module: Path, part: str, *, qty: str = "1", name: str |
     name = name or str(row.get("description") or pn)
     slug = module_dir.name
     package = install_module.pascal_case(slug)
-    sysml = sysml or install_module.pascal_case(detail.split("/")[-1])
-    usages = usages or [sysml[:1].lower() + sysml[1:]]
+    family_slug = detail.split("/")[-1]
+    if job:
+        sysml = sysml or install_module.pascal_case(f"{brand_slug}-{family_slug}")
+        if sysml == job:
+            report.fail(f"--sysml {sysml!r} must differ from --job: the job is generic, the realisation names the brand")
+            return report
+    else:
+        sysml = sysml or install_module.pascal_case(family_slug)
+    typed_by = job or sysml
+    usages = usages or [typed_by[:1].lower() + typed_by[1:]]
 
     # --- BOM -----------------------------------------------------------
     bom = module_dir / "bom" / "bom.csv"
@@ -193,14 +212,33 @@ def use_part(root: Path, module: Path, part: str, *, qty: str = "1", name: str |
 
     # --- SysML ---------------------------------------------------------
     arch = module_dir / "architecture" / f"{slug}.sysml"
+    role = role_module(module_dir, job) if job else None
+    if arch.is_file() and job:
+        if role is not None:
+            _write_realisation(report, role, install_module.role_package(role.name), job, sysml,
+                               name, part, mount, dry_run)
+        else:
+            _write_realisation(report, module_dir, package, job, sysml, name, part, mount, dry_run)
     if arch.is_file():
         arch_text = arch.read_text(encoding="utf-8")
         try:
-            updated = sysml_rules.add_part_def(
-                arch_text, package, sysml,
-                doc=f"{name}, bought: {part}. From the parts library in {mount}/.")
+            if role is not None:
+                # The job lives in its role module; the stage imports it.
+                updated = sysml_rules.add_import(
+                    arch_text, package, f"{install_module.role_package(role.name)}::*")
+            elif job:
+                updated = sysml_rules.add_part_def(
+                    arch_text, package, job, abstract=True,
+                    doc=(f"The job of a {_words(job)}. Any approved brand may fill it. "
+                         "The brand parts that fill it are in realisations.sysml."))
+            else:
+                updated = sysml_rules.add_part_def(
+                    arch_text, package, sysml,
+                    doc=f"{name}, bought: {part}. From the parts library in {mount}/.")
+                report.warn(f"part def {sysml} names one brand's part. Give the job a generic name "
+                            "with --job (for example --job GuideBlock); see docs/requirements-to-cad.md")
             for usage in usages:
-                updated = sysml_rules.add_part_usage(updated, f"{package}::{package}", usage, sysml)
+                updated = sysml_rules.add_part_usage(updated, f"{package}::{package}", usage, typed_by)
         except sysml_rules.SysmlError as exc:
             report.warn(f"SysML not updated: {exc}")
             updated = arch_text
@@ -221,10 +259,42 @@ def use_part(root: Path, module: Path, part: str, *, qty: str = "1", name: str |
         else:
             report.facts["generated"] = True
     report.facts.update({"bom_id": bom_id, "part": part, "sysml": sysml, "usages": usages,
-                         "library": mount, "family": detail})
+                         "library": mount, "family": detail, "job": job})
     report.then(f"Connect it: doqs add-interface --module {module.as_posix()} --name <Name> "
                 f"--a <ownPart>.<port> --b {usages[0]}.<port>")
     return report
+
+
+def _words(pascal: str) -> str:
+    """``GuideBlock`` -> ``guide block``, for a doc sentence."""
+    import re
+    return " ".join(w.lower() for w in re.findall(r"[A-Z][a-z0-9]*|[a-z0-9]+", pascal)) or pascal
+
+
+def _write_realisation(report: Report, module_dir: Path, package: str, job: str, sysml: str,
+                       name: str, part: str, mount: str, dry_run: bool) -> None:
+    """Add ``part def <sysml> :> <job>`` to ``architecture/realisations.sysml``."""
+    path = module_dir / "architecture" / "realisations.sysml"
+    realisations = f"{package}Realisations"
+    if path.is_file():
+        text = path.read_text(encoding="utf-8")
+    else:
+        text = (f"// The brand parts that fill the jobs of {package}. Only this file\n"
+                f"// names a brand. See docs/requirements-to-cad.md.\n"
+                f"package {realisations} {{\n    private import {package}::*;\n}}\n")
+    try:
+        updated = sysml_rules.add_part_def(
+            text, realisations, sysml, specialises=job,
+            doc=f"{name}, bought: {part}. From the parts library in {mount}/.")
+    except sysml_rules.SysmlError as exc:
+        report.warn(f"realisations.sysml not updated: {exc}")
+        return
+    if updated != text or not path.is_file():
+        if not dry_run:
+            path.write_text(updated, encoding="utf-8")
+        report.changed(path)
+    else:
+        report.kept(path, "realisation exists")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -238,7 +308,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--unit", default="pc")
     parser.add_argument("--equiv-class", default="")
     parser.add_argument("--notes", default="")
-    parser.add_argument("--sysml", default=None, help="Part def name (default: PascalCase of the family)")
+    parser.add_argument("--job", default=None,
+                        help="Generic part def for the job, e.g. GuideBlock. The brand part specialises it "
+                             "in architecture/realisations.sysml (see docs/requirements-to-cad.md)")
+    parser.add_argument("--sysml", default=None,
+                        help="Part def name of the brand part (default: PascalCase of brand and family "
+                             "with --job, of the family without)")
     parser.add_argument("--usages", default="", help="Comma-separated usage names in the assembly")
     parser.add_argument("--library", default=None, help="Mount path of the library (default: by name)")
     parser.add_argument("--bump-pin", default=None, help="'merged' or a commit of the library")
@@ -252,6 +327,7 @@ def main(argv: list[str] | None = None) -> int:
     report = use_part(root, args.module, args.part, qty=args.qty, name=args.name,
                       category=args.category, unit=args.unit, equiv_class=args.equiv_class,
                       notes=args.notes, sysml=args.sysml, usages=usages, library=args.library,
+                      job=args.job,
                       bump=args.bump_pin, allow_unmerged=args.allow_unmerged,
                       generate=args.generate, dry_run=args.dry_run)
     return report.emit(args.json)

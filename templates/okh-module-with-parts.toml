@@ -11,3 +11,13 @@ export = [
 material = "6061-T6 aluminium"
 mass = 100.0
 tsdc = "MEC"
+
+# A part we buy. `sysml` names the brand's realisation in
+# architecture/realisations.sysml, which specialises a generic part:
+#   part def HiwinHgl15Block :> GuideBlock
+# A bought part that carries requirements (guide, encoder, motor) belongs in a
+# role module; see doqs/docs/requirements-to-cad.md and templates/role/role-okh.toml.
+[[bought-part]]
+bom   = "MEC-001"
+part  = "stoq:hiwin/hgl-block#HGL15CAZBC+E2"
+sysml = "HiwinHgl15Block"

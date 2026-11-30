@@ -26,6 +26,7 @@ from param_rules import (
     ParamError,
     declared_models,
     params_dir,
+    resolve_configuration,
     resolve_model,
     write_param_csv,
 )
@@ -50,12 +51,22 @@ def parametric_modules(root: Path) -> list[Path]:
     return found
 
 
-def render_active(module_dir: Path, model: str) -> str:
-    rows = resolve_model(module_dir, model)
+def render_active(module_dir: Path, model: str, configuration: str | None = None) -> str:
+    """``cad/params.csv`` for one model, or for one ``[[configuration]]``.
+
+    A configuration is a model plus one brand override per role (see
+    docs/requirements-to-cad.md). Its name is written next to the model.
+    """
+    if configuration:
+        model, rows = resolve_configuration(module_dir, configuration)
+    else:
+        rows = resolve_model(module_dir, model)
     buffer = io.StringIO()
     for line in GENERATED_HEADER.splitlines():
         buffer.write(f"# {line}\n")
     buffer.write(f"# model: {model}\n")
+    if configuration:
+        buffer.write(f"# configuration: {configuration}\n")
     writer = csv.DictWriter(buffer, fieldnames=list(PARAM_HEADERS), lineterminator="\n")
     writer.writeheader()
     for alias in sorted(rows):
@@ -105,6 +116,9 @@ def main() -> int:
                         help="Single module directory, relative to --root")
     parser.add_argument("--model", default=None,
                         help="Model slug to write to cad/params.csv (default: skip)")
+    parser.add_argument("--configuration", default=None,
+                        help="A [[configuration]] of the module: its model plus one brand override "
+                             "per role, written to cad/params.csv")
     parser.add_argument("--table", action="store_true",
                         help="Write the committed dense cad/params-table.csv")
     parser.add_argument("--check", action="store_true",
@@ -120,6 +134,10 @@ def main() -> int:
     if not modules:
         print("No modules with cad/params/default.csv found")
         return 0
+    if args.configuration and not args.module:
+        parser.error("--configuration needs --module")
+    if args.configuration and args.model is None:
+        args.model = "default"
     if args.model is None and not args.table:
         args.table = True
 
@@ -135,7 +153,7 @@ def main() -> int:
             if args.model is not None:
                 all_ok &= _emit(
                     module_dir / "cad" / ACTIVE_NAME,
-                    render_active(module_dir, args.model),
+                    render_active(module_dir, args.model, args.configuration),
                     check=args.check,
                     rel=f"{rel_module}/cad/{ACTIVE_NAME}",
                 )

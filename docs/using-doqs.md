@@ -103,7 +103,7 @@ at it:
 | `doqs restore-private …` | Copies supplier files we may not share from the private library into place, after checking each checksum | Opening a model whose supplier files are `fetch-only` or `private` |
 | `doqs unshare …` | Takes files out of git when their terms change to `fetch-only` or `private`, after checking the private library has the same file. The local copy stays on disk | A brand's terms changed, or a file turns out to be private |
 | `doqs compare-own …` | Compares a model we drew with the brand's model in a headless FreeCAD, and writes only pass, fail or not-confirmed and the method | After building or changing an own model in a parts library |
-| `doqs scaffold …` | Creates a module, an own part, a library brand or a library family, with every folder and file the gates expect | Starting a new module or part |
+| `doqs scaffold …` | Creates a module, an own part, a role (a job that a bought part fills), a library brand or a library family, with every folder and file the gates expect | Starting a new module, part or role |
 | `doqs add-part …` | Takes a supplier's part into the private and the public library: files, rows, checksums, terms review, evidence, `.gitignore` | A new bought part |
 | `doqs wrap …` | Builds a library part's FreeCAD wrapper from its STEP file, in the FreeCAD window, with the brand's colours, a Part on top and `IF_` frames | After `add-part`, before the part is used in an assembly |
 | `doqs use-part …` | Puts a library part into a machine module: BOM row, `[[bought-part]]` entry, SysML part def and usages; can move the library pin to a merged commit | Buying a part for a module |
@@ -195,7 +195,8 @@ committed, not whatever landed in doqs this morning.
 | [architecture.md](architecture.md) | New modules, versioning, interfaces, builds, licensing, folder layout |
 | [variants.md](variants.md) | Product families: several lengths or options of one design |
 | [parts-library.md](parts-library.md) | Recording parts other people make, so two projects do not research the same rail twice |
-| [roles.md](roles.md) | Buying a part into a machine, and changing brand later without moving anything |
+| [requirements-to-cad.md](requirements-to-cad.md) | Adding, choosing or switching a bought part that carries requirements (a guide, an encoder, a motor): generic parts, realisations per brand, configurations |
+| [roles.md](roles.md) | The role module: buying a part into a machine or a family, and changing brand later without moving anything |
 | [agent-cad.md](agent-cad.md) | Creating or editing FreeCAD models, the save guard, fingerprints |
 | [naming.md](naming.md) | Naming modules, parts, campaigns, BOM ids |
 | [naming-lexicon.md](naming-lexicon.md) | Approved words for BOM and part names |
@@ -235,6 +236,11 @@ the job, holding the requirements and one line saying what fills the job today.
 Changing brand is then one line of text, and nothing above the role moves. See
 [roles.md](roles.md).
 
+**A guide, an encoder or a motor always carries requirements.** Its SysML part is generic and
+names no brand (`abstract part def LinearGuide`); each brand is a realisation that specialises it.
+Inside a product family too. Read [From requirements to CAD](requirements-to-cad.md) before step 3
+below.
+
 ### Adding a part, step by step
 
 The commands below do the whole chain. Each one reports what it wrote and what
@@ -257,8 +263,10 @@ python doqs/doqs.py wrap --library ../stoq-private --part hiwin/hgl-block#HGL15C
 # 3. Open the library pull requests. After the merge, in the machine:
 python doqs/doqs.py use-part --module modules/compact-stage \
     --part stoq:hiwin/hgl-block#HGL15CAZBC+E2 --qty 4 --name "Guide block" \
-    --category MEC --sysml GuideBlock --usages blockFrontLeft,blockFrontRight \
-    --bump-pin merged --generate
+    --category MEC --job GuideBlock --sysml HiwinHgl15Block \
+    --usages blockFrontLeft,blockFrontRight --bump-pin merged --generate
+#    --job is the generic part (abstract, no brand); --sysml is the brand's realisation,
+#    written to architecture/realisations.sysml as `part def HiwinHgl15Block :> GuideBlock`.
 
 # 4. One interface per pair of parts that touch: SysML, okh.toml, frames.
 python doqs/doqs.py add-interface --module modules/compact-stage --name BlockMount \
@@ -289,6 +297,7 @@ SysML part def. The fabriq design tool runs the same commands from a browser.
 | `variants/*` (9 files) | a family root | Copy per family — see [`templates/variants/README.md`](../templates/variants/README.md) | **You**, per family |
 | `measurement-case.md`, `measurement-summary.md` | a campaign folder | Copy per campaign | **You**, per campaign |
 | `okh-module-with-parts.toml`, `data-index.csv` | wherever you need them | Copy and edit | **You** |
+| `role/role-okh.toml`, `sysml/*.sysml` | a role module, a module's `architecture/` | Copy and edit — see [requirements-to-cad.md](requirements-to-cad.md) | **You**, per role |
 | `licensing/**` | — | **Never copied.** `apply_licenses.py` renders these files, with the Refaqt copyright notice | `doqs generate` |
 | `contributing/contributor-agreement.yml` | `.github/workflows/` | Copy once; it calls the shared check in `refaqt/.github` | **You**, at the start |
 | `contributing/CONTRIBUTING.md` | repository root | Copy once, replace `{{PROJECT_NAME}}`, add your own steps | **You**, at the start |

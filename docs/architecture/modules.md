@@ -96,7 +96,7 @@ Every module — at every nesting depth — uses the same set of first-level fol
 | ---------------- | -------------------------------------------------------------------------------------------------- |
 | `bom/`           | Bill of materials (CSV source data + processing script)                                            |
 | `cad/`           | FreeCAD files: `assemblies/`, `parts/`, `exports/`, `params/` (model overrides), `vendor/` (third-party geometry of purchased parts) |
-| `architecture/`  | SysML files — requirements, block definitions, **interfaces (ports)**                              |
+| `architecture/`  | SysML files — requirements, block definitions, **interfaces (ports)**. A role module adds `realisations.sysml` (the only file that names a brand); a module with brand choices adds `configurations.sysml` |
 | `docs/`          | Narrative prose: activity log, mistakes, decisions (see [refaqt-agents](https://github.com/refaqt/refaqt-agents) for entry format) |
 | `manufacturing/` | Fabrication drawings, G-code, assembly guides                                                      |
 | `simulation/`    | Design-time analysis: case definitions, run scripts, result summaries                             |
@@ -247,15 +247,23 @@ cnc-mill/
 │       │   └── data-index.csv
 │       │
 │       └── modules/                 # Nested sub-modules (same layout recursively)
-│           └── drive-belt/
-│               ├── okh.toml
-│               ├── bom/
-│               ├── cad/
+│           ├── drive-belt/
+│           │   ├── okh.toml
+│           │   ├── bom/
+│           │   ├── cad/
+│           │   ├── architecture/
+│           │   ├── docs/
+│           │   ├── manufacturing/
+│           │   ├── simulation/
+│           │   └── modules/
+│           └── linear-guide/        # A role module: the job a bought part fills
+│               ├── okh.toml         # [role] and [[role.realisation]]
 │               ├── architecture/
-│               ├── docs/
-│               ├── manufacturing/
-│               ├── simulation/
-│               └── modules/
+│               │   ├── linear-guide.sysml   # abstract part def LinearGuide + interfaces
+│               │   └── realisations.sysml   # one part def per brand
+│               └── cad/
+│                   ├── linear-guide.FCStd   # reference geometry + IF_ frames
+│                   └── params/options/      # one sparse override per realisation
 │
 ├── firmware/                        # See Firmware section
 │   ├── LICENSE                      # GPL-3.0

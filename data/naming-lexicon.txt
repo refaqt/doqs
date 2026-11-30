@@ -48,6 +48,10 @@ end
 guide
 scale
 head
+read
+forcer
+stator
+magnet
 cable
 set
 coupling

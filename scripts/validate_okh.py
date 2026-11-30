@@ -8,6 +8,7 @@ import tomllib
 from intake_rules import latest_review_of, review_errors
 from license_rules import HARDWARE_LICENSE, LIBRARY_LICENSE
 from naming_rules import (
+    validate_module_slug,
     MODEL_SLUG,
     is_in_private_library,
     is_parts_library,
@@ -100,7 +101,7 @@ def validate(
     errors.extend(_validate_instance(p, data, root))
     errors.extend(_validate_composition(p, data))
     errors.extend(_validate_brand(data))
-    errors.extend(_validate_role(data, root))
+    errors.extend(_validate_role(data, root, p.parent))
     for comp in data.get("hasComponent", []):
         # Selection shortcut for the zero-override case: a parent may pin the
         # composition and model directly on the component declaration instead
@@ -120,8 +121,24 @@ def validate(
     return errors
 
 
-def _validate_role(data: dict, root: Path | None) -> list[str]:
-    """Shape-check a [role] table.
+def _library_found(root: Path, module_dir: Path, library: str) -> bool:
+    """A role inside a family names its library from the family's root.
+
+    Checked from a machine that mounts the family, that root is a folder
+    between the machine root and the role, so every folder on the way counts.
+    """
+    folder = module_dir.resolve()
+    top = root.resolve()
+    while True:
+        if (folder / library).is_dir():
+            return True
+        if folder == top or folder.parent == folder:
+            return False
+        folder = folder.parent
+
+
+def _validate_role(data: dict, root: Path | None, module_dir: Path | None = None) -> list[str]:
+    """Shape-check a [role] table and its [[role.realisation]] entries.
 
     Whether the selected part still exists, is still sold and still fits is the
     job of validate_variants.py, which can read the library's catalogue.
@@ -134,7 +151,9 @@ def _validate_role(data: dict, root: Path | None) -> list[str]:
         if not role.get(key):
             errors.append(f"[role] is missing {key!r}")
     library = role.get("library")
-    if library and root is not None and not (root / library).is_dir():
+    if library and root is not None and not (
+            (root / library).is_dir()
+            or (module_dir is not None and _library_found(root, module_dir, library))):
         errors.append(
             f"[role] library not found: {library} "
             "(run: git submodule update --init --recursive)"
@@ -154,6 +173,43 @@ def _validate_role(data: dict, root: Path | None) -> list[str]:
             "[role] selected is not in approved. What you buy today must be one "
             "of the parts you decided are acceptable."
         )
+    errors.extend(_validate_realisations(role, module_dir))
+    return errors
+
+
+def _validate_realisations(role: dict, module_dir: Path | None) -> list[str]:
+    """Each [[role.realisation]] is one brand design that stays buildable.
+
+    See docs/requirements-to-cad.md.
+    """
+    realisations = role.get("realisation", [])
+    if not isinstance(realisations, list):
+        return ["[role] realisation must be an array of tables: [[role.realisation]]"]
+    errors = []
+    approved = [str(a) for a in role.get("approved", []) or []]
+    seen: set[str] = set()
+    for entry in realisations:
+        name = str(entry.get("name", ""))
+        label = f"[[role.realisation]] {name or '?'}"
+        if not validate_module_slug(name):
+            errors.append(f"{label}: name must be kebab-case, like hiwin")
+        elif name in seen:
+            errors.append(f"{label}: the name is used twice")
+        seen.add(name)
+        parts = entry.get("parts")
+        if not isinstance(parts, list) or not parts:
+            errors.append(f"{label}: parts must be a list of one or more library parts")
+            parts = []
+        for part in parts:
+            if str(part) not in approved:
+                errors.append(
+                    f"{label}: {part!r} is not in [role] approved. A realisation "
+                    "may only use parts checked against the role's requirements."
+                )
+        for key in ("params", "document"):
+            value = entry.get(key)
+            if value and module_dir is not None and not (module_dir / str(value)).is_file():
+                errors.append(f"{label}: {key} file not found: {value}")
     return errors
 
 

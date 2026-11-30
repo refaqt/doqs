@@ -181,13 +181,49 @@ source = ["cad/parts/base/base.FCStd"]
 sysml  = "Base"
 
 # A part we buy: the BOM row that buys it, the library reference, and its part def.
+# `sysml` names the brand's realisation, which specialises the generic part
+# (part def HiwinHgl15Block :> GuideBlock). See requirements-to-cad.md.
 [[bought-part]]
 bom   = "MEC-001"
 part  = "stoq:hiwin/hgl-block#HGL15CAZBC+E2"
-sysml = "GuideBlock"
+sysml = "HiwinHgl15Block"
 ```
 
 `doqs scaffold part` and `doqs use-part` write them. `validate_interfaces.py` checks that each `sysml` name exists and that every port of that part def has its frame in the file.
+
+#### Roles, realisations and configurations
+
+A role module ([roles.md](../roles.md)) says which bought parts may fill one job, and keeps more
+than one brand alive with `[[role.realisation]]`:
+
+```toml
+# modules/compact-stage/modules/linear-guide/okh.toml
+[role]
+library  = "modules/stoq"
+selected = "hiwin/qeh-block#QEH15SAZAH"
+approved = ["hiwin/egr-rail#EGR15U418H", "hiwin/qeh-block#QEH15SAZAH"]
+
+[[role.realisation]]
+name     = "hiwin"
+parts    = ["hiwin/egr-rail#EGR15U418H", "hiwin/qeh-block#QEH15SAZAH"]
+params   = "cad/params/options/hiwin.csv"
+document = "cad/linear-guide-hiwin.FCStd"
+```
+
+The module that owns `cad/params/default.csv` picks one realisation per role:
+
+```toml
+# modules/compact-stage/okh.toml
+[[configuration]]
+name    = "hiwin-rsf"
+model   = "default"
+options = ["linear-guide#hiwin", "linear-encoder#rsf"]
+```
+
+An option is `<role module path under this module's modules/>#<realisation name>`.
+`validate_okh.py` checks the shape; `validate_variants.py` checks that every part exists, fits
+and is approved, and that every option names a real role and realisation. A template is in
+[templates/role/role-okh.toml](../../templates/role/role-okh.toml).
 
 When a module is extracted to its own repo, update its `repo` field and the `[[hasComponent]]` URL in the parent manifest.
 

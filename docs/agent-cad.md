@@ -579,8 +579,16 @@ def build(doc, params):
 
 `frame()` creates a coordinate system (`Part::LocalCoordinateSystem`) inside the
 Part container, shows it with its axes, and reuses it on a rerun. The label
-must start with `IF_`. A supplier part gets its frames in our part file around
-the supplier geometry, placed from catalogue values.
+must start with `IF_`. A supplier part gets its frames in its library wrapper
+around the supplier geometry, placed from catalogue values.
+
+A bought part that fills a role (a guide, an encoder, a motor) is never joined straight into the
+parent assembly. Its role document, `cad/<role>.FCStd` in the role module, holds the reference
+geometry and the `IF_` frames named after the ports of the generic part. The supplier part is
+placed on those frames once, inside the role document. The parent joins only to the role
+document's frames, so a brand change does not touch the parent. Values our parts take from the
+supplier part reach our sketches only through parameter aliases. See
+[From requirements to CAD](requirements-to-cad.md).
 
 A part may keep its build script beside its model, in
 `cad/parts/<part>/build_model.py`. The script still reads the module's

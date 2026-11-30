@@ -20,6 +20,13 @@ three places an interface lives, with the names one rule gives them
    the mounted library, which a machine never edits: the frame is applied in
    the library checkout named by `--library-checkout`, or reported as the
    next step, so it goes through the library's pull request.
+   A generic part (an ``abstract part def`` that brand parts specialise)
+   gets the frame in its role module's documents, ``modules/<job>/cad/*.FCStd``,
+   so the parent joins to frames that stay when the brand changes. See
+   docs/requirements-to-cad.md.
+
+Ports go on the part def that types the usage. For a generic part that is
+the job, not the brand: the interface is written from our side.
 
 The designer then places each frame in FreeCAD. A rerun changes nothing.
 """
@@ -161,6 +168,10 @@ def add_interface(root: Path, module: Path, name: str, a: str, b: str, *, major:
     port_def = ir.port_def_name(name, major)
     text = arch.read_text(encoding="utf-8")
     tree = sysml_rules.parse(text)
+    # Each side's part def lives in this module's file, or, for a job, in its
+    # role module's file (`doqs scaffold role`). ``homes`` maps a file to its
+    # package and current text.
+    homes: dict[Path, list] = {arch: [package, text]}
     sides = []
     for usage, port in ((usage_a, port_a), (usage_b, port_b)):
         node = sysml_rules.find(tree, f"{assembly}.{usage}")
@@ -169,29 +180,47 @@ def add_interface(root: Path, module: Path, name: str, a: str, b: str, *, major:
                         "`doqs scaffold part` first")
             return report
         part_def = node.type_name.split("::")[-1]
+        home = arch
         if sysml_rules.find(tree, f"{package}::{part_def}") is None:
-            report.fail(f"part def {part_def} is not in {report.rel(arch)}; a library part's "
-                        "ports must be declared here for now")
-            return report
-        sides.append((usage, port, part_def))
+            role = role_module(module_dir, part_def)
+            role_file = role / "architecture" / f"{role.name}.sysml" if role else None
+            role_package = install_module.role_package(role.name) if role else ""
+            if role_file is None or not role_file.is_file() or sysml_rules.find(
+                    sysml_rules.parse(role_file.read_text(encoding="utf-8")),
+                    f"{role_package}::{part_def}") is None:
+                report.fail(f"part def {part_def} is not in {report.rel(arch)} nor in a role module "
+                            f"for it; a library part's ports must be declared here for now")
+                return report
+            home = role_file
+            homes.setdefault(role_file, [role_package, role_file.read_text(encoding="utf-8")])
+        sides.append((usage, port, part_def, home))
 
     # --- SysML ---------------------------------------------------------
+    # The interface belongs to the job when one side is a job in a role
+    # module: it is written from our side, the same for every brand.
+    port_home = next((h for *_, h in sides if h != arch), arch)
     try:
-        updated = sysml_rules.add_port_def(text, package, port_def, doc=doc, attributes=tuple(attributes or ()))
-        (usage_a, port_a, def_a), (usage_b, port_b, def_b) = sides
-        updated = sysml_rules.add_port(updated, f"{package}::{def_a}", port_a, port_def, conjugated=False)
-        updated = sysml_rules.add_port(updated, f"{package}::{def_b}", port_b, port_def, conjugated=True)
-        updated = sysml_rules.add_connect(updated, assembly, f"{usage_a}.{port_a}", f"{usage_b}.{port_b}",
-                                          comment=f"{name}: {usage_a} to {usage_b}")
+        pkg, current = homes[port_home]
+        homes[port_home][1] = sysml_rules.add_port_def(current, pkg, port_def, doc=doc,
+                                                       attributes=tuple(attributes or ()))
+        for (usage, port, part_def, home), conjugated in zip(sides, (False, True)):
+            pkg, current = homes[home]
+            homes[home][1] = sysml_rules.add_port(current, f"{pkg}::{part_def}", port, port_def,
+                                                  conjugated=conjugated)
+        (usage_a, port_a, def_a, _), (usage_b, port_b, def_b, _) = sides
+        homes[arch][1] = sysml_rules.add_connect(homes[arch][1], assembly, f"{usage_a}.{port_a}",
+                                                 f"{usage_b}.{port_b}", comment=f"{name}: {usage_a} to {usage_b}")
     except sysml_rules.SysmlError as exc:
         report.fail(str(exc))
         return report
-    if updated != text:
-        if not dry_run:
-            arch.write_text(updated, encoding="utf-8")
-        report.changed(arch)
-    else:
-        report.kept(arch, "interface exists")
+    for path, (_, updated) in homes.items():
+        if updated != path.read_text(encoding="utf-8"):
+            if not dry_run:
+                path.write_text(updated, encoding="utf-8")
+            report.changed(path)
+        elif path == arch:
+            report.kept(arch, "interface exists")
+    sides = [(u, p, d) for u, p, d, _ in sides]
 
     # --- okh.toml ------------------------------------------------------
     okh_text = okh.read_text(encoding="utf-8")
@@ -214,7 +243,13 @@ def add_interface(root: Path, module: Path, name: str, a: str, b: str, *, major:
         for usage, port, part_def in sides:
             label = ir.frame_label(port)
             file, kind = _part_file(root, module_dir, okh_text, part_def)
+            if file is None and (_is_generic(tree, f"{package}::{part_def}")
+                                 or role_module(module_dir, part_def) is not None):
+                kind = "role"
             report.facts["frames"][label] = {"part": part_def, "file": report.rel(file) if file else None, "kind": kind}
+            if kind == "role":
+                _role_frames(report, root, module_dir, part_def, label, mode, freecad, dry_run)
+                continue
             if file is None:
                 report.warn(f"{part_def}: no file known for the frame {label} "
                             f"({'no [[part]] or [[bought-part]] names it' if kind == 'unknown' else 'library row has no cad'})")
@@ -225,6 +260,39 @@ def add_interface(root: Path, module: Path, name: str, a: str, b: str, *, major:
                 _library_frame(report, root, file, label, library_checkout, mode, freecad, dry_run)
     report.then("Open each part in FreeCAD and place its new frame with expressions over Params.")
     return report
+
+
+def _is_generic(tree: sysml_rules.Node, path: str) -> bool:
+    node = sysml_rules.find(tree, path)
+    return node is not None and "abstract" in node.modifiers
+
+
+def role_module(module_dir: Path, job: str) -> Path | None:
+    """The role module that fills ``job``: ``modules/<job in kebab-case>/`` with a ``[role]``."""
+    slug = re.sub(r"(?<!^)(?=[A-Z])", "-", job).lower()
+    candidate = module_dir / "modules" / slug
+    okh = candidate / "okh.toml"
+    if okh.is_file() and "role" in okh_rules.load(okh.read_text(encoding="utf-8")):
+        return candidate
+    return None
+
+
+def _role_frames(report: Report, root: Path, module_dir: Path, job: str, label: str,
+                 mode: str, freecad: str | None, dry_run: bool) -> None:
+    role = role_module(module_dir, job)
+    if role is None:
+        report.then(f"{job} is a generic part: make its role module modules/"
+                    f"{re.sub(r'(?<!^)(?=[A-Z])', '-', job).lower()}/ and add the frame {label} "
+                    "to its document (docs/requirements-to-cad.md).")
+        return
+    documents = sorted((role / "cad").glob("*.FCStd")) if (role / "cad").is_dir() else []
+    if not documents:
+        report.then(f"Add the frame {label} to the role document in {report.rel(role / 'cad')} "
+                    "when you draw it.")
+        return
+    for document in documents:
+        _apply_frames(report, document, [label], fingerprint=False, cad_dir=document.parent,
+                      mode=mode, freecad=freecad, dry_run=dry_run)
 
 
 def _own_frame(report: Report, root: Path, module_dir: Path, file: Path, label: str,

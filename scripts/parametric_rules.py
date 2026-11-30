@@ -21,6 +21,7 @@ See docs/decisions/2026-10-06_every-dimension-has-a-source.md.
 from __future__ import annotations
 
 import math
+import re
 
 SKETCH_TYPE = "Sketcher::SketchObject"
 
@@ -182,3 +183,65 @@ def problems(parametric: dict | None) -> list[str]:
         for finding in entry.get("unlinked") or []:
             out.append(f"{entry.get('label') or name}: {finding}")
     return out
+
+
+#: One typed size as ``sketch_findings`` and ``feature_findings`` write it.
+_TYPED = re.compile(r"^(?P<what>.+?) is a typed number: (?P<value>-?[0-9.]+(?:e[-+]?[0-9]+)?)(?: (?P<unit>mm|deg))?$")
+
+
+def typed_values(parametric: dict | None) -> list[tuple[str, str, str, str]]:
+    """``(object label, what, value, unit)`` for every typed size in a fingerprint.
+
+    Read from the lines the fingerprint already stores, so a fingerprint
+    written by an older doqs works too. ``value`` keeps the text the
+    fingerprint shows (``26``, ``0.55``); ``unit`` is ``mm``, ``deg`` or empty.
+    """
+    out = []
+    if not parametric:
+        return out
+    for name, entry in sorted((parametric.get("objects") or {}).items()):
+        for finding in entry.get("unlinked") or []:
+            m = _TYPED.match(finding)
+            if m:
+                out.append((entry.get("label") or name, m.group("what"), m.group("value"), m.group("unit") or ""))
+    return out
+
+
+#: Units in a parameter table that mean the same as a fingerprint unit.
+_UNITS = {"mm": "mm", "deg": "deg", "°": "deg", "": ""}
+
+
+def _too_common(number: float) -> bool:
+    return abs(number) < 10 and float(number).is_integer()
+
+
+def catalogue_matches(parametric: dict | None, catalogue: dict[str, tuple[str, str]]) -> list[str]:
+    """Typed sizes that equal a catalogue value of a bought part.
+
+    ``catalogue`` maps an alias to ``(value, unit)`` for every parameter row
+    with basis ``catalogue``. A typed size with the same value and unit is
+    often that value, typed again: when the brand changes, the alias changes
+    and the sketch does not. Whole numbers below 10 are skipped: a 4 mm radius
+    matches a 4 mm hose by chance far more often than by copying. A warning,
+    so a person decides. See docs/requirements-to-cad.md.
+    """
+    by_value: dict[tuple[str, str], list[str]] = {}
+    for alias, (value, unit) in catalogue.items():
+        try:
+            number = float(value)
+        except ValueError:
+            continue
+        if abs(number) < _ZERO or _too_common(number):
+            continue
+        key = (_fmt(number), _UNITS.get(unit.strip(), unit.strip()))
+        by_value.setdefault(key, []).append(alias)
+    out = []
+    for label, what, value, unit in typed_values(parametric):
+        aliases = by_value.get((_fmt(float(value)), unit))
+        if aliases:
+            shown = f"{value} {unit}".strip()
+            out.append(f"{label}: {what} is {shown}, the same as the catalogue value "
+                       f"{', '.join(sorted(aliases))}. If it is that value, link it to the "
+                       "Params alias, so it follows when the brand changes")
+    return out
+
