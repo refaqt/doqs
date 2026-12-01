@@ -329,6 +329,22 @@ def resolve_model(module_dir: Path, model: str = "default") -> dict[str, dict[st
     return out
 
 
+def nearest_params(module_dir: Path) -> tuple[Path | None, dict[str, dict[str, str]]]:
+    """The default parameters that drive ``module_dir``, with values resolved.
+
+    A role module keeps no ``default.csv``: its override files change the
+    parameters of the module above it. So this looks in ``module_dir``, then
+    in each parent, and takes the first ``cad/params/default.csv``. Returns
+    ``(that file, rows)``, or ``(None, {})`` when no module above has one.
+    """
+    for candidate in (module_dir, *module_dir.parents):
+        if (params_dir(candidate) / "default.csv").is_file():
+            return params_dir(candidate) / "default.csv", resolve_model(candidate)
+        if (candidate / ".git").exists():
+            break
+    return None, {}
+
+
 def resolve_option(module_dir: Path, option: str) -> Path | None:
     """The override file of one realisation: ``<role>#<realisation>``.
 

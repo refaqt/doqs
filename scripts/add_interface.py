@@ -2,7 +2,7 @@
 
     python doqs/scripts/add_interface.py --module modules/compact-stage --name RailMount \\
         --a base.referenceRailMount --b referenceRail.baseMount \\
-        [--doc "..."] [--attribute "holePitch : LengthValue = 60 [mm]"] \\
+        [--doc "..."] [--attribute holePitch=guide_block_hole_pitch] \\
         [--outside provides|consumes] [--no-frames] [--library-checkout ../stoq-private]
 
 `doqs add-interface` runs the same thing. From one request it writes the
@@ -25,6 +25,14 @@ three places an interface lives, with the names one rule gives them
    so the parent joins to frames that stay when the brand changes. See
    docs/requirements-to-cad.md.
 
+An ``--attribute`` is best given as ``name=alias``: the value, unit and
+source come from the alias in ``cad/params/default.csv`` of the module, or of
+the nearest module above it (a role module has none of its own). The line
+written is ``attribute holePitch : LengthValue = 26 [mm]; // param
+guide_block_hole_pitch (catalogue, <source>)``, and validate_interfaces.py
+warns when the parameter changes later. The typed form ``"holePitch :
+LengthValue = 60 [mm]"`` still works, for a value that is no parameter.
+
 Ports go on the part def that types the usage. For a generic part that is
 the job, not the brand: the interface is written from our side.
 
@@ -42,6 +50,7 @@ import freecad_rules
 import install_module
 import interface_rules as ir
 import okh_rules
+import param_rules
 import sysml_rules
 from naming_rules import repo_root_from_script
 from report_rules import Report
@@ -141,6 +150,50 @@ def _part_file(root: Path, module_dir: Path, okh_text: str, part_def: str) -> tu
     return None, "unknown"
 
 
+_PARAM_ATTRIBUTE_RE = re.compile(r"^\s*([A-Za-z_]\w*)\s*=\s*([a-z_][a-z0-9_]*)\s*$")
+
+
+
+def param_attributes(module_dir: Path, specs: list[str]) -> list[str]:
+    """Turn each ``name=alias`` into a typed attribute with its value.
+
+    Other specs pass through unchanged. Raises ValueError for an alias that is
+    not in the parameter file, or for a unit this table does not know.
+    """
+    if not any(_PARAM_ATTRIBUTE_RE.match(s) for s in specs):
+        return list(specs)
+    try:
+        source_file, rows = param_rules.nearest_params(module_dir)
+    except param_rules.ParamError as exc:
+        raise ValueError(str(exc)) from exc
+    out: list[str] = []
+    for spec in specs:
+        match = _PARAM_ATTRIBUTE_RE.match(spec)
+        if not match:
+            out.append(spec)
+            continue
+        name, alias = match.groups()
+        if source_file is None:
+            raise ValueError(f"--attribute {spec}: no cad/params/default.csv in {module_dir.name} "
+                             "or in a module above it")
+        row = rows.get(alias)
+        if row is None:
+            raise ValueError(f"--attribute {spec}: no parameter {alias!r} in {source_file}")
+        value, unit = row.get("value", ""), row.get("unit", "")
+        try:
+            float(value)
+        except ValueError:
+            raise ValueError(f"--attribute {spec}: {alias} = {value!r} is not a number") from None
+        if unit and unit not in ir.PARAM_UNITS:
+            raise ValueError(f"--attribute {spec}: unit {unit!r} of {alias} is not one of "
+                             f"{', '.join(ir.PARAM_UNITS)}; use the typed form")
+        typed = (f"{name} : {ir.PARAM_UNITS[unit][0]} = {value} [{ir.PARAM_UNITS[unit][1]}]" if unit
+                 else f"{name} : Real = {value}")
+        why = ", ".join(x for x in (row.get("basis", ""), row.get("source", "")) if x)
+        out.append(f"{typed} // param {alias}" + (f" ({why})" if why else ""))
+    return out
+
+
 def add_interface(root: Path, module: Path, name: str, a: str, b: str, *, major: int = 1,
                   doc: str | None = None, attributes: list[str] | None = None,
                   outside: str | None = None, frames: bool = True,
@@ -162,6 +215,11 @@ def add_interface(root: Path, module: Path, name: str, a: str, b: str, *, major:
         return report
     if outside not in (None, "provides", "consumes"):
         report.fail("--outside must be provides or consumes")
+        return report
+    try:
+        attributes = param_attributes(module_dir, list(attributes or ()))
+    except ValueError as exc:
+        report.fail(str(exc))
         return report
     package = install_module.pascal_case(slug)
     assembly = f"{package}::{package}"
@@ -389,7 +447,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--a", required=True, help="<usage>.<port> on the providing side")
     parser.add_argument("--b", required=True, help="<usage>.<port> on the conjugate side")
     parser.add_argument("--doc", default=None)
-    parser.add_argument("--attribute", action="append", default=[], help='Like "holePitch : LengthValue = 60 [mm]"')
+    parser.add_argument("--attribute", action="append", default=[], help='Like holePitch=guide_block_hole_pitch (a parameter alias), '
+                        'or typed: "holePitch : LengthValue = 60 [mm]"')
     parser.add_argument("--outside", default=None, choices=["provides", "consumes"])
     parser.add_argument("--no-frames", action="store_true")
     parser.add_argument("--library-checkout", type=Path, default=None)

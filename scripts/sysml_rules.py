@@ -537,7 +537,11 @@ def add_port_def(text: str, package: str, name: str, doc: str | None = None,
     if scope.child("port_def", name):
         return text
     lines = [_doc_snippet(doc)]
-    lines += [f"    attribute {a};\n" for a in attributes]
+    # An attribute may end in a line comment (`... = 26 [mm] // param x`).
+    # The `;` goes before the comment, not inside it.
+    for a in attributes:
+        code, sep, comment = a.partition("//")
+        lines.append(f"    attribute {code.strip().rstrip(';')};" + (f" //{comment}" if sep else "") + "\n")
     inner = "".join(lines)
     snippet = f"port def {name} {{\n{inner}}}" if inner else f"port def {name};"
     defs = scope.of_kind("port_def")

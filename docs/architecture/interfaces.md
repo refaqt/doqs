@@ -60,6 +60,13 @@ It does not describe one bought product. When a bought part fills a job:
 - The interface is the same for every brand that fills the job.
 - A value that differs between brands is a parameter alias, not a typed number. Each brand's
   realisation sets it.
+- A value in the `port def` comes from a parameter too. `doqs add-interface --attribute
+  holePitch=guide_block_hole_pitch` writes
+  `attribute holePitch : LengthValue = 26 [mm]; // param guide_block_hole_pitch (catalogue, …)`.
+  It reads `cad/params/default.csv` of the module, or of the nearest module above it, because a
+  role module has none. Units: mm, m, N, Nm, kg, g, or none (`Real`). For anything else, use the
+  typed form `"name : Type = value [unit]"`. `validate_interfaces.py` warns when the attribute no
+  longer equals its parameter.
 - Brands that cannot share one interface are a design change: a new major version.
 
 See [From requirements to CAD](../requirements-to-cad.md).

@@ -86,3 +86,15 @@ def okh_matches(port_def: str, name: str, version: str) -> bool:
         return False
     base, major = split
     return name == base and version.split(".", 1)[0] == str(major)
+
+
+#: Parameter unit -> (SysML value type, unit as written in SysML). The types
+#: and units are in the standard ISQ and SI packages.
+PARAM_UNITS = {
+    "mm": ("LengthValue", "mm"),
+    "m": ("LengthValue", "m"),
+    "N": ("ForceValue", "N"),
+    "Nm": ("TorqueValue", "N*m"),
+    "kg": ("MassValue", "kg"),
+    "g": ("MassValue", "g"),
+}
