@@ -40,3 +40,5 @@ Write entries in B2 English. Follow `.agents/rules/communication.md`.
 | 2026-11-24 | [First monthly review of open-source CAD tools for AI agents](2026-11-24_cad-tools-review.md) | cad | 0 |
 | 2026-11-26 | [Agents read less at the start of a session](2026-11-26_lean-agent-context.md) | software | 0 |
 | 2026-12-01 | [Simulations are run again, not built again](2026-12-01_simulations-are-rerunnable.md) | simulation, software | 0 |
+| 2026-12-01 | [SysON reads variants, but its save loses them](2026-12-01_syson-variation-test.md) | software | 0 |
+| 2026-12-01 | [An interface value now comes from a parameter name](2026-12-01_interface-attributes-from-parameters.md) | software, cad | 0 |

@@ -22,6 +22,7 @@ import argparse
 import contextlib
 import io
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -174,14 +175,40 @@ def _imported_targets(sysml: Path) -> list[Path]:
     return targets
 
 
+# A package a file declares, and a package a file imports by name
+# (`private import LinearGuide::*;`). SysON resolves a name only against
+# documents that are already in the project, so the order must follow these
+# imports too, not only imports of a file path.
+_PACKAGE_RE = re.compile(r"^\s*(?:(?:standard\s+)?library\s+)?package\s+'?([A-Za-z_][\w ]*?)'?\s*[{;]",
+                         re.MULTILINE)
+_PACKAGE_IMPORT_RE = re.compile(r"\bimport\s+(?:all\s+)?'?([A-Za-z_]\w*)'?\s*::")
+
+
+def _declared_packages(text: str) -> set[str]:
+    return {match.group(1).strip() for match in _PACKAGE_RE.finditer(text)}
+
+
+def _imported_packages(text: str) -> set[str]:
+    return {match.group(1) for match in _PACKAGE_IMPORT_RE.finditer(text)}
+
+
 def import_order(files: list[Path]) -> list[Path]:
     """Topological order: a file is imported only after the files it imports."""
     by_resolved = {path.resolve(): path for path in files}
+    texts = {path: path.read_text(encoding="utf-8") for path in files}
+    owner: dict[str, Path] = {}
+    for path in files:
+        for package in _declared_packages(texts[path]):
+            owner.setdefault(package, path)
     deps: dict[Path, list[Path]] = {path: [] for path in files}
     for path in files:
         for target in _imported_targets(path):
             if target in by_resolved:
                 deps[path].append(by_resolved[target])
+        for package in _imported_packages(texts[path]):
+            source = owner.get(package)
+            if source is not None and source != path:
+                deps[path].append(source)
 
     remaining = set(files)
     ordered: list[Path] = []
@@ -697,6 +724,43 @@ def cmd_open(root: Path, url: str, name: str, open_browser: bool) -> None:
         webbrowser.open(edit)
 
 
+_VARIANT_RE = re.compile(r"\bvariant\s+(?:ref\s+)?[a-z]+\s+'?([A-Za-z_]\w*)'?")
+_VARIATION_OPEN_RE = re.compile(r"\bvariation\b[^;{]*\{\s*$")
+_PLAIN_MEMBER_RE = re.compile(r"^(\s*)((?:ref\s+)?[a-z]+\s+'?([A-Za-z_]\w*)'?)")
+
+
+def restore_variant_keywords(original: str, exported: str) -> tuple[str, list[str]]:
+    """Put back ``variant`` where the export wrote a variant as a plain member.
+
+    SysON v2026.7.0 to v2026.11.2 read ``variant part hiwin : X;`` correctly,
+    but export it as ``part hiwin : X;``. That text is a different model: a
+    variation whose member is not a variant. Only the names the git copy
+    declared as variants, and only members directly inside a ``variation``
+    body, are changed. Returns the text and the names that were restored.
+    """
+    names = set(_VARIANT_RE.findall(original))
+    if not names:
+        return exported, []
+    restored: list[str] = []
+    lines = exported.split("\n")
+    stack: list[bool] = []  # one entry per open brace: is it a variation body?
+    for index, line in enumerate(lines):
+        in_variation = bool(stack) and stack[-1]
+        match = _PLAIN_MEMBER_RE.match(line)
+        if in_variation and match and match.group(3) in names and not line.lstrip().startswith("variant"):
+            lines[index] = f"{match.group(1)}variant {line.lstrip()}"
+            restored.append(match.group(3))
+        code = line.split("//", 1)[0]
+        opens_variation = bool(_VARIATION_OPEN_RE.search(code))
+        last_open = code.rfind("{")
+        for position, char in enumerate(code):
+            if char == "{":
+                stack.append(opens_variation and position == last_open)
+            elif char == "}" and stack:
+                stack.pop()
+    return "\n".join(lines), restored
+
+
 def cmd_save(root: Path, url: str, name: str) -> None:
     ensure_server(url)
     client = HttpClient(url)
@@ -732,6 +796,13 @@ def cmd_save(root: Path, url: str, name: str) -> None:
                 "In SysON, download from the explorer on a document named *.sysml,\n"
                 "not Download on the homepage (that zip is JSON)."
             )
+        if target.is_file():
+            text, restored = restore_variant_keywords(
+                target.read_text(encoding="utf-8"), content.decode("utf-8"))
+            if restored:
+                content = text.encode("utf-8")
+                print(f"Put back 'variant' on {', '.join(restored)} in {doc_name!r}: "
+                      "this SysON version exports a variant as a plain member.")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
         print(f"Wrote {target.relative_to(root)}")

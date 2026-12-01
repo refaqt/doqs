@@ -28,6 +28,7 @@ from syson import (  # noqa: E402
     parse_projects,
     path_for_document,
     project_name,
+    restore_variant_keywords,
     run_ui_command,
 )
 
@@ -89,6 +90,57 @@ class TestCollectAndOrder(unittest.TestCase):
         names = [p.name for p in ordered]
         self.assertEqual(names[0], "x-axis.sysml")
         self.assertEqual(names[-1], "machine.sysml")
+
+    def test_import_order_follows_package_imports(self):
+        # Alphabetical order would put configurations first. SysON then cannot
+        # resolve LinearGuide and drops the types (seen on v2026.7.0).
+        with tempfile.TemporaryDirectory() as tmp:
+            arch = Path(tmp) / "architecture"
+            arch.mkdir()
+            (arch / "configurations.sysml").write_text(
+                "package StageConfigurations {\n    private import LinearGuideRealisations::*;\n}\n",
+                encoding="utf-8")
+            (arch / "linear-guide.sysml").write_text(
+                "package LinearGuide {\n    abstract part def LinearGuide;\n}\n", encoding="utf-8")
+            (arch / "realisations.sysml").write_text(
+                "package LinearGuideRealisations {\n    private import LinearGuide::*;\n}\n",
+                encoding="utf-8")
+            names = [p.name for p in import_order(collect_sysml(Path(tmp)))]
+        self.assertEqual(names, ["linear-guide.sysml", "realisations.sysml", "configurations.sysml"])
+
+
+class TestRestoreVariants(unittest.TestCase):
+    ORIGINAL = (
+        "package P {\n"
+        "    part def Stage {\n"
+        "        variation part guide : LinearGuide {\n"
+        "            variant part hiwin : HiwinGuide;\n"
+        "            variant part thk : ThkGuide;\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+
+    def test_puts_back_variant_inside_a_variation(self):
+        exported = (
+            "package P {\n\tpart def Stage {\n\t\tvariation part guide : LinearGuide {\n"
+            "\t\t\tpart hiwin : HiwinGuide;\n\t\t\tpart thk : ThkGuide;\n\t\t}\n"
+            "\t\tpart hiwin : Other;\n\t}\n}"
+        )
+        text, restored = restore_variant_keywords(self.ORIGINAL, exported)
+        self.assertEqual(restored, ["hiwin", "thk"])
+        self.assertIn("\t\t\tvariant part hiwin : HiwinGuide;", text)
+        self.assertIn("\t\t\tvariant part thk : ThkGuide;", text)
+        # The same name outside the variation is left alone.
+        self.assertIn("\t\tpart hiwin : Other;", text)
+
+    def test_correct_export_is_unchanged(self):
+        text, restored = restore_variant_keywords(self.ORIGINAL, self.ORIGINAL)
+        self.assertEqual((text, restored), (self.ORIGINAL, []))
+
+    def test_file_without_variants_is_unchanged(self):
+        exported = "package P {\n\tvariation part guide {\n\t\tpart hiwin;\n\t}\n}"
+        self.assertEqual(restore_variant_keywords("package P {}", exported), (exported, []))
 
 
 class TestDocumentNames(unittest.TestCase):

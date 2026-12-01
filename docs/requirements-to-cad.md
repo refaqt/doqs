@@ -177,10 +177,12 @@ hurts stiffness, sealing or machining does our part get two versions.
 3. Run `doqs use-part ... --job LinearGuide` for each part you buy. It writes the BOM row and the
    manifest entry, puts the brand part in the role's `realisations.sysml`, and makes the parent
    import the role's package. Usages in the parent are typed by the job.
-4. Run `doqs add-interface`. When one side is the job, the interface and its port go on the
+4. Add the parameters with generic aliases. Link the sketches of our parts to them.
+5. Run `doqs add-interface`. When one side is the job, the interface and its port go on the
    generic part in the role module: written from our side, the same for every brand. The frame
-   goes into the role documents.
-5. Add the parameters with generic aliases. Link the sketches of our parts to them.
+   goes into the role documents. Give each value of the interface by its alias:
+   `--attribute holePitch=guide_block_hole_pitch`. The script copies the value, the unit and the
+   source from `cad/params/default.csv`, and the check warns when the parameter changes later.
 6. Draw the role document with its `IF_` frames and place the part on them.
 7. `python doqs/doqs.py check`.
 

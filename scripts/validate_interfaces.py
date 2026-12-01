@@ -18,7 +18,10 @@ all three and reports where they disagree:
   library. A generic part names the job; only the realisations in
   `architecture/realisations.sysml` name a brand
   (docs/requirements-to-cad.md). Standards bodies and `generic` are not
-  brands here: a job may cite ISO 8734.
+  brands here: a job may cite ISO 8734;
+- an attribute written from a parameter (`// param <alias>`, by
+  `doqs add-interface --attribute name=alias`) whose value or unit no longer
+  matches that parameter in `cad/params/default.csv`.
 
 Everything is a warning by default, so a machine's CI stays green when its
 doqs pin moves. `--strict-interfaces` turns the findings into failures.
@@ -33,6 +36,7 @@ from pathlib import Path
 
 import interface_rules as ir
 import okh_rules
+import param_rules
 import sysml_rules
 from cad_rules import FRAME_PREFIX, frames as read_frames
 from naming_rules import is_under_parts_library, is_under_tooling_submodule, repo_root_from_script
@@ -190,6 +194,45 @@ def brand_parts_without_job(root: Path, trees: list[tuple[Path, sysml_rules.Node
     return findings
 
 
+_PARAM_ATTRIBUTE_RE = re.compile(
+    r"attribute\s+(\w+)\s*:\s*\w+\s*=\s*([-+0-9.eE]+)\s*(?:\[\s*([^\]]+?)\s*\])?\s*;"
+    r"\s*//\s*param\s+([a-z_][a-z0-9_]*)")
+
+
+def param_attribute_findings(root: Path, module_dir: Path, sysml_files: list[Path]) -> list[str]:
+    """An attribute written from a parameter must still equal that parameter."""
+    findings: list[str] = []
+    matches = []
+    for path in sysml_files:
+        for match in _PARAM_ATTRIBUTE_RE.finditer(path.read_text(encoding="utf-8")):
+            matches.append((path, match))
+    if not matches:
+        return findings
+    try:
+        source_file, rows = param_rules.nearest_params(module_dir)
+    except param_rules.ParamError as exc:
+        return [f"{module_dir.relative_to(root).as_posix()}: {exc}"]
+    for path, match in matches:
+        rel = path.relative_to(root).as_posix()
+        name, value, unit, alias = match.groups()
+        row = rows.get(alias)
+        if row is None:
+            where = source_file.relative_to(root).as_posix() if source_file else "no cad/params/default.csv"
+            findings.append(f"{rel}: attribute {name} names param {alias}, which is not in {where}")
+            continue
+        want_unit = ir.PARAM_UNITS.get(row.get("unit", ""), (None, row.get("unit", "")))[1]
+        try:
+            same = float(value) == float(row.get("value", "")) and (unit or "") == (want_unit or "")
+        except ValueError:
+            same = False
+        if not same:
+            now = f"{row.get('value', '')} [{want_unit}]" if want_unit else row.get("value", "")
+            was = f"{value} [{unit}]" if unit else value
+            findings.append(f"{rel}: attribute {name} is {was}, but param {alias} is now {now}; "
+                            "write the new value in the attribute")
+    return findings
+
+
 def check_module(root: Path, module_dir: Path, brands: dict[str, str] | None = None) -> list[str]:
     """Findings for one module, as ``<path>: <problem>`` lines."""
     findings: list[str] = []
@@ -291,6 +334,9 @@ def check_module(root: Path, module_dir: Path, brands: dict[str, str] | None = N
         for name, version in okh_rules.interface_entries(okh.read_text(encoding="utf-8"), key):
             if not any(ir.okh_matches(pd, name, version) for pd in port_defs) and not wildcard_imports:
                 findings.append(f"{rel_okh}: [[{key}]] {name} {version} has no port def {name}_v{version.split('.')[0]}")
+
+    # Attributes written from a parameter still match it.
+    findings.extend(param_attribute_findings(root, module_dir, sysml_files))
 
     # Generic parts name the job, never a brand.
     brands = library_brands(root) if brands is None else brands

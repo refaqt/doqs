@@ -237,6 +237,8 @@ The implementation changed four details of this record. The guide
   must move from typed values to aliases, and the role documents must be built.
 - The SysML `variation` keyword must work in the tools we use (SysON). This must be tested before
   the configuration file is written.
+  *Tested on 2026-12-01:* SysON reads `variation` and `variant`. Its released versions lose
+  `variant` on export; `syson.py save` puts it back. See [SysON](../syson.md#generic-parts-and-variations).
 
 ## Alternatives rejected
 
