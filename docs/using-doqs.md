@@ -110,13 +110,15 @@ at it:
 | `doqs add-interface …` | Adds one interface from one request: SysML port def, ports and connection, the `okh.toml` entry, and a mounting frame in each part file | Two parts touch |
 | `doqs mirror …` | Compares the public and the private library file by file; with `--apply`, copies allowed files from private to public | After changing either library |
 | `doqs freecad …` | `status` says if FreeCAD runs, if its MCP server answers, which files are open, and if a headless or an MCP edit is safe now. `start` starts FreeCAD with its MCP server when no FreeCAD runs. `autostart` makes the server start with FreeCAD every time. `save` saves the open documents that have unsaved changes, inside the window | Before an agent edits a FreeCAD model — see [agent-cad.md](agent-cad.md#headless-or-mcp-the-agent-decides) |
+| `doqs sim …` | `list` shows every simulation case, the requirement it verifies, and whether its result is current or stale (and which input changed). `run <module>/<case-slug>` runs one case and records `run.json`; `run --stale` runs every case whose inputs changed. `new <module> <case-slug>` starts a case from the templates (`--tool freecad-fem` for a FreeCAD FEM study) and refuses a case that exists | Before you start a study: re-run the case that exists. After you change parameters, a STEP export or a case — see [simulation](architecture/simulation-and-measurement.md#re-run-a-case-do-not-rebuild-it) |
 | `doqs run <script> …` | Runs any script in `doqs/scripts/` by name | Something the commands above do not cover |
 | `doqs list` | Every command, and the scripts each one runs | When you forget |
 
 `doqs check` runs seven read-only gates, then three checks that your committed
-generated files match what the resolvers produce today, then one advisory check
-that SysML ports, `okh.toml` entries and FreeCAD frames agree. The advisory check
-warns until you pass `--strict-interfaces`.
+generated files match what the resolvers produce today, then two advisory checks:
+do SysML ports, `okh.toml` entries and FreeCAD frames agree, and is every simulation
+case re-runnable, current and passing. They warn until you pass `--strict-interfaces`
+or `--strict-simulation`. The simulation check never runs a solver.
 
 When the shared kit has them, `doqs check` also runs two kit checks that only
 warn: is the `docs/mistakes/` index current, and do the shared root files match the

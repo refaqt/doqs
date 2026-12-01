@@ -24,8 +24,8 @@ Part of the doqs specification. Start at the [overview](../architecture.md).
 - [ ] Run `doqs/scripts/aggregate_bom.py` (project root)
 - [ ] If CAD changed, export `.step`, `.dxf`, `.stl` to `cad/exports/`; set drawing title block `Rev` to current `okh.toml` `version`
 - [ ] FreeCAD document `Comment`: stable `Module: <slug> — see okh.toml` (do not bump per patch release)
-- [ ] If geometry or loads changed, update affected `simulation/cases/<case-slug>/` inputs
-- [ ] Re-run studies and update `simulation/results/<case-slug>/summary.md`; cite SysML requirement names verified
+- [ ] Run `doqs sim list`. If geometry, parameters or loads changed, run `doqs sim run --stale`
+- [ ] Commit the new `results/<case-slug>/run.json` and `summary.md`; cite SysML requirement names verified
 
 **Manifests:**
 

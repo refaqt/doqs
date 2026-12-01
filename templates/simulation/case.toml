@@ -1,0 +1,36 @@
+# One simulation case. doqs reads this file; run.py reads it too.
+# Change this file and run.py to update the study. Do not start a second case
+# for the same question. Re-run with: doqs sim run <module>/<case-slug>
+# See doqs/docs/architecture/simulation-and-measurement.md
+schema   = "doqs-simulation-case-v1"
+title    = "<case-slug>"
+question = "Does the part stay inside its deflection limit under the rated load?"
+verifies = ["ExampleRequirement"]   # SysML requirement names in architecture/
+model    = "default"                 # the cad/params/ set the study uses
+
+[tool]
+name    = "python"                   # for example python, freecad-fem-calculix, openfoam
+version = ""                         # filled from outputs.json when run.py reports it
+
+# Optional. The default is: python run.py (in this folder).
+# [run]
+# command = ["freecadcmd", "run.py"]
+
+[inputs]
+# Parameter aliases from cad/params/. doqs resolves them for `model`, hands
+# them to run.py in inputs.json, and hashes them: a changed value makes the
+# result stale. Never copy a value from cad/params/ into this file.
+params = []
+# Files from the module root, for example "cad/exports/part.step". Hashed too.
+files  = []
+
+# Values that are not CAD parameters. Give each one a source.
+[settings]
+
+# One block per pass/fail check. `value` is a key that run.py writes in
+# outputs.json under "values". Give `max`, `min` or both.
+# [[criterion]]
+# name        = "Tip deflection"
+# value       = "max_deflection_mm"
+# max         = 0.05
+# requirement = "ExampleRequirement"
