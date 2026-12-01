@@ -79,9 +79,25 @@ shared review uses `architecture/*.sysml`.
 Since ADR-024, a module can use `abstract part def`, specialisation (`:>`), and
 `variation` / `variant` to keep more than one brand of a bought part (see
 [From requirements to CAD](requirements-to-cad.md)). These are standard SysML v2.
-**Untested in SysON:** nobody has yet opened such a file in SysON and saved it back. Before you
-rely on SysON for `configurations.sysml`, open it, save it, and review `git diff`. Record the
-result here.
+**Tested on 2026-12-01** with SysON v2026.7.0 (the pinned image), v2026.11.2 and the `main` build
+of 2026-11-30. The test model was a generic part, two realisations and a
+`variation part guide : LinearGuide { variant part hiwin : …; variant part thk : …; }`
+([log](log/2026-12-01_syson-variation-test.md)):
+
+- **Open (import) works.** SysON reads `abstract`, `:>`, `:>>`, `variation` and `variant`.
+- **Save (export) loses `variant` in every released version tested.** SysON writes
+  `variant part hiwin : X;` as `part hiwin : X;`. That is a different model. `save` puts the
+  keyword back on every name that the file in git declares as a variant, and prints a line
+  when it does. The SysON `main` build of 2026-11-30 keeps `variant`, so a later release
+  should not need this.
+- **Save writes the variant name in full.** `guide = guide::hiwin` comes back as
+  `guide = CompactStage::guide::hiwin`. Both mean the same.
+- **Import order.** SysON resolves a name only in documents that are already in the
+  project. `open` imports a file after the files whose packages it imports
+  (`private import LinearGuide::*;`). Before this fix it used the order of the file names,
+  and SysON dropped the types of the file that came too early.
+
+Still review `git diff` after every `save`.
 
 ## Troubleshooting
 
