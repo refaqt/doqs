@@ -44,5 +44,6 @@ the skills by name.
 | after a bug, a failed approach, rejected output or a misunderstood convention, … | skill `mistake-log`: `.agents/skills/mistake-log/SKILL.md` |
 | Refaqt places a machine, kit or electrical product on the EU market | skill `product-compliance`: `.agents/skills/product-compliance/SKILL.md` |
 | write a pull request, a commit message, a GitHub comment or review reply, an … | skill `reporting`: `.agents/skills/reporting/SKILL.md` |
+| run, change or start a simulation | skill `simulation`: `.agents/skills/simulation/SKILL.md` |
 | work from a data sheet, catalogue, drawing, manual, standard or specification, … | skill `source-documents`: `.agents/skills/source-documents/SKILL.md` |
 | write or review a system model | skill `sysml-v2`: `.agents/skills/sysml-v2/SKILL.md` |
