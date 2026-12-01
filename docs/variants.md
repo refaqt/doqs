@@ -213,6 +213,12 @@ model someone is working at does not change underneath them. A failed export
 leaves whatever is already at `--out` exactly as it was, so a pinned
 `builds/<id>/` export cannot be destroyed by a bad run.
 
+By default the script opens `cad/assemblies/<module>/<module>.FCStd`. A flat
+`cad/assemblies/<module>.FCStd` still works. The STEP file holds each part once:
+only top-level objects are exported (an `Assembly` and the links inside it would
+each write every part), and hidden objects are left out for the time of the
+export (FreeCAD setting `ExportHiddenObject`, which is put back afterwards).
+
 A composition assembly must carry the `Params` spreadsheet for this to work; if
 it does not, the export fails with *"No Spreadsheet named 'Params'"*. See the
 [ADR](decisions/2026-09-16_export-variant-contract.md).

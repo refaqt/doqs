@@ -54,8 +54,11 @@ class FamilyCopy(unittest.TestCase):
             capture_output=True, text=True, cwd=_REPO, env=env,
         )
 
-    def make_source(self, text="ORIGINAL FCSTD BYTES\n") -> Path:
-        path = self.comp / "cad" / "assemblies" / f"{self.comp.name}.FCStd"
+    def make_source(self, text="ORIGINAL FCSTD BYTES\n", flat=False) -> Path:
+        """The folder layout ``assemblies/<name>/<name>.FCStd``, or the flat one."""
+        assemblies = self.comp / "cad" / "assemblies"
+        name = f"{self.comp.name}.FCStd"
+        path = assemblies / name if flat else assemblies / self.comp.name / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return path
@@ -111,7 +114,9 @@ class TestDryRun(FamilyCopy):
         result = self.cli("--module", _COMP, "--model", "500mm", "--dry-run")
         source = next(l for l in result.stdout.splitlines() if l.startswith("source "))
         out = next(l for l in result.stdout.splitlines() if l.startswith("out    "))
-        self.assertTrue(source.endswith(f"{_COMP}/cad/assemblies/linear-stage-servo-linear.FCStd"))
+        self.assertTrue(source.endswith(
+            f"{_COMP}/cad/assemblies/linear-stage-servo-linear/linear-stage-servo-linear.FCStd"),
+            source)
         self.assertIn(f"{_COMP}/cad/exports/500mm/", out)
 
     def test_unknown_model_uses_the_fail_convention(self):
@@ -256,6 +261,53 @@ class TestExportWithStubFreeCAD(FamilyCopy):
         self.assertEqual(result.returncode, 1)
         self.assertIn("No Spreadsheet named 'Params'", result.stderr)
 
+    def test_a_flat_assembly_file_is_still_found(self):
+        source = self.make_source(flat=True)
+        result = self.export()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        opened = [e["path"] for e in self.journal() if e["event"] == "openDocument"]
+        self.assertEqual(opened, [str(source.resolve())])
+
+    def test_each_part_is_exported_once(self):
+        """An Assembly and the links inside it all carry a Shape.
+
+        Exporting both wrote every part twice. Only top-level objects go out.
+        """
+        self.make_source()
+        result = self.export(DOQS_FREECAD_STUB_ASSEMBLY="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        export = next(e for e in self.journal() if e["event"] == "export")
+        self.assertEqual(export["names"], ["Body", "Assembly"])
+
+    def hidden_setting(self):
+        return [e["value"] for e in self.journal()
+                if e["event"] == "param" and e["name"] == "ExportHiddenObject"]
+
+    def test_hidden_objects_are_off_during_the_export_and_restored_after(self):
+        """A hidden helper shape in a linked part doubled the seal strip."""
+        self.make_source()
+        result = self.export(DOQS_FREECAD_STUB_HIDDEN="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        events = [e["event"] for e in self.journal()]
+        self.assertEqual(self.hidden_setting(), [False, True])
+        first_param = events.index("param")
+        self.assertLess(first_param, events.index("export"))
+        self.assertLess(events.index("export"), len(events) - 1 - events[::-1].index("param"))
+
+    def test_the_person_s_own_hidden_setting_comes_back(self):
+        self.make_source()
+        result = self.export(DOQS_FREECAD_STUB_HIDDEN="0")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.hidden_setting(), [False, False])
+
+    def test_the_hidden_setting_is_restored_when_the_export_fails(self):
+        self.make_source()
+        result = self.export(DOQS_FREECAD_STUB_HIDDEN="1",
+                             DOQS_FREECAD_STUB_FAIL="export",
+                             DOQS_FREECAD_STUB_SWALLOW_EXIT="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.hidden_setting(), [False, True])
+
     def test_a_document_with_no_solid_objects_fails(self):
         """Import.export([], path) would otherwise write a valid, empty STEP."""
         self.make_source()
@@ -287,6 +339,19 @@ class TestMacroText(unittest.TestCase):
         for banned in ("exec(", "open(", "import Mesh", "doc.save"):
             self.assertNotIn(banned, macro)
 
+    def test_the_macro_exports_top_level_objects_only(self):
+        self.assertIn("not o.InList", self.render())
+
+    def test_the_macro_turns_hidden_objects_off_and_restores_the_setting(self):
+        macro = self.render()
+        self.assertIn('"User parameter:BaseApp/Preferences/Mod/Import"', macro)
+        self.assertIn('prefs.SetBool("ExportHiddenObject", False)', macro)
+        # The restore must run even when the export raises.
+        finally_block = macro[macro.index("finally:"):]
+        self.assertIn('prefs.SetBool("ExportHiddenObject", hidden_before)', finally_block)
+        self.assertLess(macro.index('SetBool("ExportHiddenObject", False)'),
+                        macro.index("Import.export("))
+
     def test_the_macro_carries_no_path_it_has_to_infer(self):
         """Every path the macro needs is substituted in, never derived."""
         rendered = self.render()
@@ -294,6 +359,34 @@ class TestMacroText(unittest.TestCase):
         self.assertIn("/repo/doqs/scripts", rendered)
         self.assertNotIn("__file__", rendered)
         self.assertNotIn("cad_dir", rendered)
+
+
+class TestDefaultSource(unittest.TestCase):
+    """Modules keep an assembly in its own folder; a flat file still works."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="doqs-source-")
+        self.addCleanup(tmp.cleanup)
+        self.module = Path(tmp.name) / "compact-stage"
+        self.assemblies = self.module / "cad" / "assemblies"
+        self.folder = self.assemblies / "compact-stage" / "compact-stage.FCStd"
+        self.flat = self.assemblies / "compact-stage.FCStd"
+
+    def touch(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+    def test_folder_layout_wins_when_both_exist(self):
+        self.touch(self.folder)
+        self.touch(self.flat)
+        self.assertEqual(export_variant.default_source(self.module), self.folder)
+
+    def test_flat_file_is_used_when_it_is_the_only_one(self):
+        self.touch(self.flat)
+        self.assertEqual(export_variant.default_source(self.module), self.flat)
+
+    def test_folder_layout_is_named_when_neither_exists(self):
+        self.assertEqual(export_variant.default_source(self.module), self.folder)
 
 
 class TestFindFreecad(unittest.TestCase):

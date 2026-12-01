@@ -30,6 +30,10 @@ Environment knobs, each of which exists for one named test:
                                    exit code is caught believing a failed run.
 ``DOQS_FREECAD_STUB_NO_SHEET``     build a document with no ``Params`` sheet.
 ``DOQS_FREECAD_STUB_EMPTY``        build a document with no solid objects.
+``DOQS_FREECAD_STUB_ASSEMBLY``     add an ``Assembly`` with a ``Link`` inside it;
+                                   both have a Shape, as in a real assembly.
+``DOQS_FREECAD_STUB_HIDDEN``       start ``ExportHiddenObject`` at this value
+                                   (``0`` or ``1``) instead of unset.
 
 A document file that holds JSON with a ``shape`` key opens as one Part
 container with that shape. ``Part.py`` explains the shape format; it exists
@@ -89,6 +93,7 @@ class _Object:
         self.Visibility = False
         self.ViewObject = None
         self.expressions = {}
+        self.InList = []
         if shaped:
             self.Shape = shape if shape is not None else _Shape(null_shape)
 
@@ -161,6 +166,12 @@ class Document:
             self.Objects.append(_Object("Body"))
         # A null-shape object so the macro's filter is genuinely exercised.
         self.Objects.append(_Object("Sketch", null_shape=True))
+        if os.environ.get("DOQS_FREECAD_STUB_ASSEMBLY"):
+            assembly = _Object("Assembly", type_id="Assembly::AssemblyObject")
+            link = _Object("Link", type_id="App::Link")
+            assembly.Group.append(link)
+            link.InList = [assembly]
+            self.Objects += [assembly, link]
         self._sheets = [] if os.environ.get("DOQS_FREECAD_STUB_NO_SHEET") else [_Sheet()]
 
     def getObjectsByLabel(self, label):
@@ -217,6 +228,31 @@ class Document:
 
     def abortTransaction(self):
         _journal("abortTransaction")
+
+
+class _ParamGroup:
+    """Stands in for a user parameter group: journals every bool it is asked for."""
+
+    def __init__(self, path):
+        self.path = path
+        self.bools = {}
+        start = os.environ.get("DOQS_FREECAD_STUB_HIDDEN")
+        if start is not None and path.endswith("Mod/Import"):
+            self.bools["ExportHiddenObject"] = start == "1"
+
+    def GetBool(self, name, default=False):
+        return self.bools.get(name, default)
+
+    def SetBool(self, name, value):
+        self.bools[name] = bool(value)
+        _journal("param", path=self.path, name=name, value=bool(value))
+
+
+_PARAMS = {}
+
+
+def ParamGet(path):
+    return _PARAMS.setdefault(path, _ParamGroup(path))
 
 
 def openDocument(path):
