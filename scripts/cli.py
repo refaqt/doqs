@@ -69,6 +69,7 @@ GENERATE: tuple[Step, ...] = (
 #: after the staleness checks; `validate_all.py` does not.
 ADVISORY: tuple[Step, ...] = (
     ("validate_interfaces.py", ()),
+    ("validate_simulation.py", ()),
 )
 
 #: Commands that pass every remaining argument straight to one script.
@@ -87,6 +88,7 @@ PASSTHROUGH: dict[str, str] = {
     "use-part": "use_part.py",
     "add-interface": "add_interface.py",
     "mirror": "validate_mirror.py",
+    "sim": "simulation.py",
 }
 
 #: Scripts that cannot become a subcommand: they run inside a FreeCAD
@@ -190,6 +192,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         extra["validate_cad.py"] = ["--strict-parametric"]
     if args.strict_interfaces:
         extra["validate_interfaces.py"] = ["--strict-interfaces"]
+    if args.strict_simulation:
+        extra["validate_simulation.py"] = ["--strict-simulation"]
 
     steps = GATES + STALENESS + ADVISORY
     if args.only:
@@ -487,6 +491,7 @@ def cmd_list() -> int:
         ("use-part …", "Put a library part into a machine module: BOM row, manifest, SysML"),
         ("add-interface …", "Add one interface: SysML port def and ports, okh entry, frames"),
         ("mirror …", "Compare the public and private libraries file by file"),
+        ("sim …", "Simulation cases: list which are stale, run one again, start one"),
         ("freecad …", "Check, start or save in FreeCAD; say if headless or MCP is safe"),
         ("run <script> …", "Any script in doqs/scripts/, by name"),
         ("list", "This list"),
@@ -527,6 +532,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Fail on a parameter with no source, a free sketch or a typed size")
     check.add_argument("--strict-interfaces", action="store_true",
                        help="Fail when SysML ports, okh.toml entries and FreeCAD frames disagree")
+    check.add_argument("--strict-simulation", action="store_true",
+                       help="Fail when a simulation case is stale, never run or failing")
 
     generate = subs.add_parser("generate", help="Write every generated file")
     generate.add_argument("--root", type=Path, default=None, help="Machine repo root")

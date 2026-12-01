@@ -59,9 +59,10 @@ class TestNamingRule(unittest.TestCase):
              "install_", "restore_", "compare_")
 
     def command_scripts(self) -> list[Path]:
-        # syson.py and freecad_session.py open and drive another program; no
-        # verb fits that (ADR-020).
-        skip = set(RENAMED) | {"cli.py", "syson.py", "freecad_session.py"}
+        # syson.py, freecad_session.py and simulation.py open and drive another
+        # program (SysON, FreeCAD, a solver); no verb fits that (ADR-020, and
+        # docs/decisions/2026-12-01_simulations-are-rerunnable.md).
+        skip = set(RENAMED) | {"cli.py", "syson.py", "freecad_session.py", "simulation.py"}
         found = []
         for path in sorted(_SCRIPTS.glob("*.py")):
             if path.name in skip or path.name.endswith("_rules.py"):
