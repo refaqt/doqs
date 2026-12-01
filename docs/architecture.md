@@ -62,7 +62,7 @@ agent rules. Both are mounted as git submodules, and the checks skip both.
 | Build records and lockfiles, customer builds, `validate_build.py` | [architecture/builds.md](architecture/builds.md) |
 | Requirements, and the `okh.toml` manifest for the machine and for each module | [architecture/manifests.md](architecture/manifests.md) |
 | CSV parameter files and how FreeCAD reads them | [architecture/parameters.md](architecture/parameters.md) |
-| Simulation cases and measurement campaigns, with external data | [architecture/simulation-and-measurement.md](architecture/simulation-and-measurement.md) |
+| Simulation cases you re-run with `doqs sim`, and measurement campaigns with external data | [architecture/simulation-and-measurement.md](architecture/simulation-and-measurement.md) |
 | Firmware and host software folders | [architecture/firmware-and-software.md](architecture/firmware-and-software.md) |
 | Markdown, TOML, JSON, CSV, BOM columns, SysML and FreeCAD file rules, master sketches | [architecture/file-formats.md](architecture/file-formats.md) |
 | Commit messages, branches, backports, tooling submodules, `.gitignore`, GitHub settings | [architecture/git.md](architecture/git.md) |

@@ -26,6 +26,10 @@ repository's to license:
 - [`parts-library/cad/own/build.py`](parts-library/cad/own/build.py) — the same,
   for a model we draw ourselves in a parts library, where `cad/own/` is
   CC BY-SA 4.0.
+- [`simulation/run.py`](simulation/run.py),
+  [`simulation/run_freecad_fem.py`](simulation/run_freecad_fem.py) and the `case.toml` seeds
+  beside them — the study its author writes becomes that repository's, licensed with its
+  `simulation/` folder (GPL-3.0 in a DOQS machine repo). The two `run` seeds carry an SPDX header.
 - [`agent-cad/mcp.json`](agent-cad/mcp.json) and
   [`agent-cad/claude-settings.json`](agent-cad/claude-settings.json) —
   declarative configuration that `install_root_tools.py` installs **once** and

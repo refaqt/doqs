@@ -42,7 +42,7 @@ Full text: [`LICENSES/GPL-3.0.txt`](LICENSES/GPL-3.0.txt)
 Applies to: [`docs/`](docs/), [`templates/`](templates/), [`data/`](data/),
 this file, README, CONTRIBUTING, and other project-authored documentation.
 
-Excluded: the executable launchers and the CAD seed under `templates/`, which
+Excluded: the executable launchers, the CAD seed and the simulation seeds under `templates/`, which
 [`templates/LICENSE`](templates/LICENSE) carves out; and third-party material
 that is not authored by this project, which remains under its original
 copyright. In particular:

@@ -18,23 +18,95 @@ Simulation is **tool-agnostic** (CalculiX, OpenFOAM, custom Python, etc.). The f
 ```
 simulation/
 ├── README.md          # Tools, versions, how to reproduce
-├── cases/             # Text-first case definitions (TOML/YAML/JSON, scripts, input decks)
+├── .gitignore         # Ignores results/*/work/ and results/*/exports/
+├── cases/
 │   └── <case-slug>/   # One folder per study (kebab-case; see naming.md)
-└── results/           # Committed summaries; heavy binaries gitignored or LFS
+│       ├── case.toml  # The question, the inputs, the pass criteria
+│       └── run.py     # The one entry point: build, mesh, solve, report
+└── results/
     └── <case-slug>/
-        ├── summary.md # Human/agent-readable pass/fail + key numbers
-        └── exports/   # Optional plots/meshes (gitignored by default)
+        ├── run.json   # What was run: input checksums, values, verdicts (committed, generated)
+        ├── summary.md # The result in words, plus a generated table (committed)
+        ├── work/      # FreeCAD document, mesh, solver files: a cache (ignored)
+        └── exports/   # Optional plots and meshes (ignored by default)
 ```
 
-**Text-first.** Case definitions and `results/<case-slug>/summary.md` are source artefacts — readable, diffable, and agent-editable. Large binaries (meshes, plots, VTK) belong in `results/<case-slug>/exports/` and are gitignored by default (or tracked via Git LFS if a small set of reference outputs is needed).
+### Re-run a case, do not rebuild it
 
-**Requirement traceability.** Each `summary.md` should cite the SysML requirement(s) it verifies (by name, e.g. `TravelRequirement`, `PositioningAccuracy`). Do not duplicate authoritative constraints into simulation results — requirements stay in `architecture/*.sysml`.
+A study is built once and then kept. The scripts and the config are the source. The FreeCAD
+document, the mesh and the solver files are a cache that `run.py` makes again. This is the same
+rule as for CAD, where `cad/build_model.py` is the source and the `.FCStd` follows from it.
 
-**Parametric models.** When a study depends on dimensions, note which `[[model]]` / `cad/params/` set was used (e.g. `default`, `500mm`).
+| You want to | Do this |
+| ----------- | ------- |
+| Know which studies exist and which are out of date | `doqs sim list` |
+| Check a design after a change to parameters or a STEP export | `doqs sim run --stale` |
+| Change a load, a material, the mesh or a criterion | Edit `case.toml`, then `doqs sim run <module>/<case-slug>` |
+| Change how the model is built or solved | Edit `run.py`, then run the case again |
+| Answer a new question | `doqs sim new <module> <case-slug>`. It refuses a slug that exists |
 
-**CAD inputs.** Studies may reference geometry from `cad/exports/` (e.g. `.step` files). Keep relative paths from the module root so submodule extraction does not break links.
+Never start a second case for a question that a case already answers. Never change an analysis
+in the FreeCAD window and save it there: the next run overwrites it. Put the change in `run.py`.
 
-**Empty modules.** A module may have no studies yet — `simulation/` can be omitted until the first case is added, or exist with only a `README.md`. There is no validator enforcement for this folder.
+**`case.toml`.** `schema = "doqs-simulation-case-v1"`, a `question`, `verifies` (SysML requirement
+names), `model` (the `cad/params/` set), `[tool]`, optional `[run] command` (default
+`python run.py`), `[inputs] params` (parameter aliases), `[inputs] files` (paths from the module
+root, for example `cad/exports/frame.step`), `[settings]` (values that are not CAD parameters,
+each with a source), and one `[[criterion]]` per check (`value`, `max` and/or `min`,
+`requirement`). Never copy a value from `cad/params/` into `case.toml`: list its alias. Then a
+change to the parameter makes the result stale, and the study reads the new value.
+
+**`run.py`.** It runs in the case folder and gets these environment variables:
+
+| Variable | Meaning |
+| -------- | ------- |
+| `DOQS_INPUTS` | `inputs.json`: the model, the resolved parameters (value and unit), and the input files |
+| `DOQS_RESULTS_DIR` | `results/<case-slug>/`. The script writes `outputs.json` here |
+| `DOQS_STAGE` | `all`, or a stage to start from (for example `solve` or `post`), so an update can reuse a mesh |
+| `DOQS_CASE_DIR`, `DOQS_MODULE_DIR`, `DOQS_SCRIPTS` | The case folder, the module folder, `doqs/scripts/` |
+
+It must end by writing `outputs.json`: `{"values": {"max_deflection_mm": 0.31}, "tool": {"version": "..."}}`.
+It must need no person and must give the same result on a rerun. A FreeCAD study runs under
+`FreeCADCmd`, which exits 0 even when the script fails; doqs therefore treats a missing
+`outputs.json` as a failed run.
+
+**`run.json`.** `doqs sim run` writes it after `run.py`: the time, the stage, the tool and its
+version, the repository commit, a SHA-256 of each case file, of each input file and the resolved
+value of each listed parameter, the output values, and a verdict per criterion. Text files are
+hashed with LF line ends, and a Git LFS placeholder counts as the file it stands for, so a clone on
+Windows or without LFS content does not look stale. Commit `run.json` with the change that caused
+the run.
+
+**Status.** `doqs sim list` compares `run.json` with the disk:
+
+- `current`: nothing changed since the last run. It also says when a criterion failed.
+- `stale`: it names what changed, for example `parameter tip_load` or `input file cad/exports/frame.step`.
+- `never run`: there is no `run.json`.
+- `broken`: `case.toml` cannot be read, a parameter does not exist, or an input file is missing.
+
+A folder under `cases/` without `case.toml` is reported too: nobody can re-run it.
+
+**The check.** `doqs check` runs `validate_simulation.py`. It never runs a solver, because a solver
+can be slow or not installed. It warns about every case that is not current and passing, and fails
+only with `--strict-simulation`.
+
+**Templates.** `doqs sim new` copies from [`templates/simulation/`](../../templates/simulation/):
+a plain Python seed, or with `--tool freecad-fem` a FreeCAD FEM study (Gmsh mesh, CalculiX solve)
+that also reports the hand formula, so a wrong mesh or boundary condition shows at once.
+
+### Rules
+
+**Text-first.** `case.toml`, `run.py`, `run.json` and `summary.md` are source artefacts — readable, diffable, and agent-editable. Large binaries (meshes, plots, VTK) belong in `results/<case-slug>/work/` or `exports/` and are not committed (or tracked via Git LFS if a small set of reference outputs is needed).
+
+**Requirement traceability.** Each case lists the SysML requirement(s) it verifies in `verifies`, and `summary.md` names them. Do not duplicate authoritative constraints into simulation results — requirements stay in `architecture/*.sysml`. A limit in a `[[criterion]]` comes from that requirement.
+
+**Parametric models.** `model` in `case.toml` names the `[[model]]` / `cad/params/` set. `run.json` records the resolved values.
+
+**CAD inputs.** List geometry from `cad/exports/` (e.g. `.step` files) in `[inputs] files`, with paths from the module root, so submodule extraction does not break links.
+
+**A parameter from a simulation.** A row in `cad/params/` with `basis = simulation` names a file under `simulation/` as its source. Point it at the case's `results/<case-slug>/summary.md`.
+
+**Empty modules.** A module may have no studies yet — `simulation/` can be omitted until the first case is added, or exist with only a `README.md`.
 
 **Case slugs.** Use the same kebab-case charset as module folder names (`carriage-deflection`, not `carriage_deflection` or `500mm-travel`). Do not encode dimensions or materials in case folder names — put values in case config files.
 
