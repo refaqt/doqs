@@ -21,5 +21,6 @@ The table below is generated. Update it with `python doqs.py mistakes`.
 | 2026-10-20 | [Checks failed on CAD files that nobody had changed](2026-10-20_lfs-placeholders-failed-the-checks.md) | When a check compares a file with a recorded checksum, test it on a clone without LFS content too. A placeholder is not a changed file. Say what it … |
 | 2026-10-22 | [Adding a part crashed the open FreeCAD window, and the checks looked in the wrong library](2026-10-22_wrap-crashed-the-open-freecad.md) | Test every command that talks to the open FreeCAD window against a real open window, with a document already open, before you call it done. A test … |
 | 2026-11-09 | [FreeCADCmd builds did nothing, and turned frames lost their angle](2026-11-09_freecadcmd-builds-skipped-and-frames-lost-their-angle.md) | Check a change to how a build script starts with a real `freecadcmd build_model.py` run, not only with plain Python. Check a change to a frame or a … |
+| 2026-11-30 | [A decision was merged, but the docs that people follow did not change](2026-11-30_decision-without-living-docs.md) | A decision record that changes how people work lands in the same change as the guide, the templates, the scripts and the agent routes it changes. … |
 
 <!-- mistakes-index:end -->

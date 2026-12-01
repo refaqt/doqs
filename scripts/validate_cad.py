@@ -287,6 +287,70 @@ def report_parametric(documents: list[tuple[Path, Path | None]], root: Path, str
     return not strict
 
 
+def _params_owner(fcstd: Path, root: Path) -> Path | None:
+    """The nearest module above a document that has ``cad/params/default.csv``."""
+    folder = fcstd.parent
+    top = root.resolve()
+    while True:
+        if (folder / "cad" / "params" / "default.csv").is_file():
+            return folder
+        if folder.resolve() == top or folder.parent == folder:
+            return None
+        folder = folder.parent
+
+
+def catalogue_values(module_dir: Path) -> dict[str, tuple[str, str]]:
+    """``{alias: (value, unit)}`` of every parameter row with basis ``catalogue``.
+
+    From the module's ``default.csv`` and its model files, and from the brand
+    override files of its role modules (``modules/*/cad/params/options/``).
+    """
+    from param_rules import ParamError, load_param_csv
+
+    files = sorted((module_dir / "cad" / "params").glob("*.csv"))
+    files += sorted((module_dir / "modules").glob("*/cad/params/options/*.csv"))
+    values: dict[str, tuple[str, str]] = {}
+    for path in files:
+        try:
+            rows = load_param_csv(path)
+        except (ParamError, OSError):
+            continue
+        for alias, row in rows.items():
+            if (row.get("basis") or "").strip() == "catalogue":
+                values[f"{alias} ({path.stem})" if alias in values else alias] = (
+                    (row.get("value") or "").strip(), (row.get("unit") or "").strip())
+    return values
+
+
+def report_catalogue(documents: list[Path], root: Path, strict: bool) -> bool:
+    """Typed sizes that equal a catalogue value. False only when strict and any exist."""
+    findings: list[str] = []
+    cache: dict[Path, dict[str, tuple[str, str]]] = {}
+    for fcstd in documents:
+        owner = _params_owner(fcstd, root)
+        if owner is None:
+            continue
+        if owner not in cache:
+            cache[owner] = catalogue_values(owner)
+        if not cache[owner]:
+            continue
+        try:
+            data = load_fingerprint(fingerprint_path(fcstd))
+        except FingerprintError:
+            continue
+        rel = fcstd.relative_to(root).as_posix()
+        findings += [f"{rel}: {line}" for line in
+                     parametric_rules.catalogue_matches(data.get("parametric"), cache[owner])]
+    if not findings:
+        return True
+    print(f"{'FAIL' if strict else 'WARN'}  catalogue values typed in sketches: {len(findings)} findings. "
+          "A size that comes from a bought part must use its Params alias; "
+          "see doqs/docs/requirements-to-cad.md")
+    for line in findings:
+        print(f"      {line}")
+    return not strict
+
+
 def report_joints(documents: list[Path], root: Path, strict: bool) -> bool:
     """Print the joints that use a face, an edge or a point. False only when strict."""
     findings = [
@@ -667,6 +731,8 @@ def main() -> int:
             print(f"ok    {rel}")
     report_lfs_placeholders(placeholders)
     if not report_parametric([(f, None) for f in documents], root, args.strict_parametric):
+        all_ok = False
+    if not report_catalogue(documents, root, args.strict_parametric):
         all_ok = False
     if not report_joints(documents, root, args.strict_parametric):
         all_ok = False

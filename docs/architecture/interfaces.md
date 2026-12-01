@@ -51,6 +51,19 @@ part def XAxis_v1 {
 }
 ```
 
+### Write the interface from our side
+
+An interface describes what **our** part offers: the pocket, the hole pattern, the gap, the frame.
+It does not describe one bought product. When a bought part fills a job:
+
+- The ports go on the **generic** part (`abstract part def GuideBlock`), not on a brand's part.
+- The interface is the same for every brand that fills the job.
+- A value that differs between brands is a parameter alias, not a typed number. Each brand's
+  realisation sets it.
+- Brands that cannot share one interface are a design change: a new major version.
+
+See [From requirements to CAD](../requirements-to-cad.md).
+
 ### Interface Declarations in OKH
 
 Mirror the SysML interfaces as machine-readable entries in `okh.toml`, so tools that don't parse SysML can still validate compatibility:
@@ -85,7 +98,7 @@ An interface between two parts exists three times: as a `port def` with a port o
 | --- | --- | --- |
 | `port def RailMountInterface_v1` | | `name = "RailMountInterface"`, `version = "1.0"` |
 | `port referenceRailMount : RailMountInterface_v1;` on `part def Base` | frame `IF_reference_rail_mount` in `base.FCStd` | |
-| `port baseMount : ~RailMountInterface_v1;` on `part def GuideRail` | frame `IF_base_mount` in the rail's file | |
+| `port baseMount : ~RailMountInterface_v1;` on `abstract part def GuideRail` (generic; brands specialise it) | frame `IF_base_mount` in the rail's file | |
 
 The frame label is the port name in lowercase with underscores, after `IF_`. The OKH name is the port def without its version suffix; the OKH version is that suffix followed by `.0`. Only the major version must match. The helpers in `doqs/scripts/interface_rules.py` apply the rule, `doqs/scripts/sysml_rules.py` adds the SysML statements without touching the rest of the file, and `doqs/scripts/okh_rules.py` adds the manifest entry the same way.
 

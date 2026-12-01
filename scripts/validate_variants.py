@@ -47,6 +47,7 @@ from param_rules import (
     param_source_problems,
     params_dir,
     resolve_model,
+    resolve_option,
     sysml_names,
 )
 from resolve_bom import BomError, _lookup_table, load_bom, load_sources
@@ -671,14 +672,22 @@ def check_role(root: Path, okh_path: Path) -> list[Finding]:
     selected = str(role.get("selected", ""))
     if not library or not selected:
         return findings  # shape is validate_okh.py's job
-    if not (root / library / naming_rules.LIBRARY_MARKER).is_file():
+    base = role_library_base(root, okh_path.parent, library)
+    if base is None:
         findings.append(Finding(rel, f"[role] library {library!r} is not a parts library"))
         return findings
+    root = base  # library references resolve from here; ``rel`` keeps the scan root
 
     needs = _interfaces_of(okh_path, "consumes-interface")
     candidates = [("selected", selected)]
     candidates += [("approved", str(a)) for a in role.get("approved", [])
                    if str(a) != selected]
+    listed = {part for _, part in candidates}
+    for entry in _realisations(role):
+        for part in entry.get("parts", []) or []:
+            if str(part) not in listed:  # validate_okh.py reports it; still check it fits
+                candidates.append((f"realisation {entry.get('name', '?')}", str(part)))
+                listed.add(str(part))
 
     for label, part in candidates:
         row, detail = library_part(root, library, part)
@@ -704,12 +713,119 @@ def check_role(root: Path, okh_path: Path) -> list[Finding]:
                 + ", ".join(f"{n} {v}.x" for n, v in missing),
             ))
 
-    findings.extend(_check_role_document(root, okh_path, role, library, selected))
+    findings.extend(_check_role_document(root, okh_path, role, library, selected, rel=rel))
+    findings.extend(_check_realisation_documents(root, okh_path, role, library, rel=rel))
+    return findings
+
+
+def _realisations(role: dict) -> list[dict]:
+    entries = role.get("realisation", [])
+    return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+
+def role_library_base(root: Path, module_dir: Path, library: str) -> Path | None:
+    """The folder that ``[role] library`` is relative to.
+
+    Usually the scan root. A role inside a family names the library from the
+    family's root; checked from a machine that mounts the family, that is a
+    folder between the machine root and the role. The nearest one wins.
+    """
+    if (root / library / naming_rules.LIBRARY_MARKER).is_file():
+        return root
+    folder = module_dir.resolve()
+    top = root.resolve()
+    while folder != top and folder.parent != folder:
+        folder = folder.parent
+        if (folder / library / naming_rules.LIBRARY_MARKER).is_file():
+            return folder
+    return None
+
+
+def _library_target(root: Path, library: str, part: str) -> Path | None:
+    """The CAD file of a library part, when the row has one on disk."""
+    row, family_path = library_part(root, library, part)
+    if row is None:
+        return None
+    target_rel = (row.get("cad") or "").strip()
+    if not target_rel:
+        return None
+    target = root / library / family_path / target_rel
+    return target if target.exists() else None
+
+
+def _check_realisation_documents(root: Path, okh_path: Path, role: dict, library: str,
+                                 *, rel: str) -> list[Finding]:
+    """A realisation's document must link every part the realisation names.
+
+    The same check as for ``selected``, once per brand design, so a THK
+    document that still links the HIWIN block is caught.
+    """
+    findings: list[Finding] = []
+    for entry in _realisations(role):
+        document_rel = entry.get("document")
+        if not document_rel:
+            continue
+        document = okh_path.parent / str(document_rel)
+        if not document.is_file():
+            continue  # validate_okh.py reports a missing file
+        for part in entry.get("parts", []) or []:
+            target = _library_target(root, library, str(part))
+            if target is None or cad_rules.links_resolve_to(document, target):
+                continue
+            linked = sorted({Path(link).name for link in cad_rules.document_links(document)})
+            findings.append(Finding(
+                rel,
+                f"[[role.realisation]] {entry.get('name', '?')}: {document_rel} does not link "
+                f"{part!r} (it links {', '.join(linked) if linked else 'nothing'}). "
+                "Change the realisation and its document together.",
+            ))
+    return findings
+
+
+def check_configurations(root: Path, okh_path: Path) -> list[Finding]:
+    """``[[configuration]]`` picks one realisation per role, by name.
+
+    See docs/requirements-to-cad.md. ``resolve_params.py --configuration``
+    merges the picked override files; this check makes sure they exist.
+    """
+    data = load_toml(okh_path)
+    configurations = data.get("configuration", [])
+    if not configurations:
+        return []
+    rel = okh_path.relative_to(root).as_posix()
+    module_dir = okh_path.parent
+    findings: list[Finding] = []
+    if not isinstance(configurations, list):
+        return [Finding(rel, "configuration must be an array of tables: [[configuration]]")]
+    models = set(declared_models(module_dir))
+    seen: set[str] = set()
+    for entry in configurations:
+        name = str(entry.get("name", ""))
+        label = f"[[configuration]] {name or '?'}"
+        if not naming_rules.validate_module_slug(name):
+            findings.append(Finding(rel, f"{label}: name must be kebab-case, like hiwin-rsf"))
+        elif name in seen:
+            findings.append(Finding(rel, f"{label}: the name is used twice"))
+        seen.add(name)
+        model = entry.get("model")
+        if model and str(model) not in models:
+            findings.append(Finding(rel, f"{label}: model {model!r} has no cad/params/{model}.csv"))
+        roles_seen: set[str] = set()
+        for option in entry.get("options", []) or []:
+            try:
+                resolve_option(module_dir, str(option))
+            except ParamError as exc:
+                findings.append(Finding(rel, f"{label}: {exc}"))
+                continue
+            job = str(option).partition("#")[0]
+            if job in roles_seen:
+                findings.append(Finding(rel, f"{label}: picks two realisations of {job}"))
+            roles_seen.add(job)
     return findings
 
 
 def _check_role_document(
-    root: Path, okh_path: Path, role: dict, library: str, selected: str
+    root: Path, okh_path: Path, role: dict, library: str, selected: str, *, rel: str | None = None
 ) -> list[Finding]:
     """The role's drawing must link the part its text selects.
 
@@ -718,8 +834,11 @@ def _check_role_document(
     written from the text could catch it, because it never looks at the CAD.
     """
     module_dir = okh_path.parent
-    rel = okh_path.relative_to(root).as_posix()
-    documents = sorted((module_dir / "cad").glob("*.FCStd"))
+    rel = rel or okh_path.relative_to(root).as_posix()
+    claimed = {(module_dir / str(e["document"])).resolve()
+               for e in _realisations(role) if e.get("document")}
+    documents = [d for d in sorted((module_dir / "cad").glob("*.FCStd"))
+                 if d.resolve() not in claimed]
     if not documents:
         return []  # a role may be text-only until somebody draws it
     row, family_path = library_part(root, library, selected)
@@ -847,6 +966,7 @@ def check_all(root: Path, *, strict_parametric: bool = False) -> tuple[list[Find
             add(check_param_sources(root, okh, strict=strict_parametric, names=names))
         add(check_sources(root, okh.parent))
         add(check_role(root, okh))
+        add(check_configurations(root, okh))
 
     placeholders: list[str] = []
     for index in sorted(root.rglob(VENDOR_INDEX)):

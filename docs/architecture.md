@@ -71,3 +71,7 @@ agent rules. Both are mounted as git submodules, and the checks skip both.
 Other doqs pages cover product families ([variants.md](variants.md)), parts libraries
 ([parts-library.md](parts-library.md)), roles ([roles.md](roles.md)), FreeCAD work
 by agents ([agent-cad.md](agent-cad.md)) and naming ([naming.md](naming.md)).
+
+**Bought parts with requirements** (a guide, an encoder, a motor) follow one chain: requirement,
+generic part, interface from our side, parameter, CAD frame. Only a realisation names a brand.
+Read [From requirements to CAD](requirements-to-cad.md) before you add one.

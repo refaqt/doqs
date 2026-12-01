@@ -12,7 +12,7 @@ decision behind this page is
 
 ## The problem in one paragraph
 
-Your machine needs an X-axis linear guide. Today you buy a HIWIN rail. In three
+Your machine, or your product family, needs a linear guide. Today you buy a HIWIN rail. In three
 years HIWIN discontinues it, or THK becomes cheaper, or a customer in another
 country cannot get the HIWIN part. The job has not changed. Only the product
 has. So the job needs a name and a home of its own, and the product needs to be
@@ -29,6 +29,21 @@ machine-repo/modules/linear-guide-x/
 ├── cad/linear-guide-x.FCStd            reference geometry + a link to the chosen part
 └── bom/bom.csv                         optional, only if the role adds something of its own
 ```
+
+**A role can sit inside a family module too.** A product family that buys a guide, an encoder or
+a motor gives each job its own role module under its `modules/` folder:
+
+```
+modules/compact-stage/modules/linear-guide/
+├── okh.toml                            [role] and one [[role.realisation]] per brand
+├── architecture/linear-guide.sysml     abstract part def LinearGuide and its interfaces
+├── architecture/realisations.sysml     one part def per brand: HiwinQe15Guide :> LinearGuide
+├── cad/params/options/hiwin.csv        the parameters that differ for this brand
+└── cad/linear-guide.FCStd              reference geometry, IF_ frames, the brand part placed on them
+```
+
+The full chain, from the requirement to the CAD, is in
+[From requirements to CAD](requirements-to-cad.md).
 
 **Every file here is written by a person. Nothing is generated.** There is no
 resolver to run and no generated file that can go stale.
@@ -80,6 +95,29 @@ not among them: what you buy today must be something you decided is acceptable.
 `hiwin/hgr-rail#HGR20R500`. That keeps it short enough to read in a table cell,
 and it stays valid if the library changes how it nests its own modules.
 
+### Realisations: more than one brand kept alive
+
+`selected` answers "what do we buy today". A product family often needs more: two brands, each
+built and checked. Each such design is a **realisation**:
+
+```toml
+[[role.realisation]]
+name     = "hiwin"
+parts    = ["hiwin/egr-rail#EGR15U418H", "hiwin/qeh-block#QEH15SAZAH"]
+params   = "cad/params/options/hiwin.csv"
+document = "cad/linear-guide-hiwin.FCStd"
+```
+
+| Key | Meaning |
+| --- | --- |
+| `name` | kebab-case, unique in the role. A configuration refers to it as `<role>#<name>`. |
+| `parts` | The library parts this realisation uses. Each must also be in `approved`. |
+| `params` | Optional. A sparse override file, relative to the role module, with the parameter values that differ for this brand. |
+| `document` | Optional. The role document for this brand, when one document per brand is used. |
+
+The module that owns `cad/params/default.csv` picks one realisation per role in a
+`[[configuration]]` entry. See [architecture/manifests.md](architecture/manifests.md).
+
 ---
 
 ## The requirements
@@ -100,6 +138,10 @@ package LinearGuideX {
 }
 ```
 
+Write the job as an `abstract part def` with a generic name, and put each brand in
+`architecture/realisations.sysml` as a part def that specialises it (`:>`). Only that file may
+name a brand. See [From requirements to CAD](requirements-to-cad.md).
+
 The role's `[[consumes-interface]]` names the interface it needs. A library part
 that fits declares the matching `[[provides-interface]]`, and validation refuses
 a selection that does not.
@@ -111,7 +153,7 @@ the reason for a purchase finally gets recorded.
 
 ## What is checked
 
-Five checks replace the generated file an earlier design would have written.
+These checks replace the generated file an earlier design would have written.
 
 | Check | Result |
 | --- | --- |
@@ -120,8 +162,11 @@ Five checks replace the generated file an earlier design would have written.
 | The selected part provides every interface the role consumes | error, naming the interface |
 | Every `approved` alternative passes the same two checks | error |
 | The FreeCAD document links the part the text selects | error, naming both |
+| Every realisation's parts exist, are in `approved` and provide the consumed interfaces | error |
+| A realisation's `params` file and `document` exist; the document links its parts | error |
+| A `[[configuration]]` names an existing role and realisation, at most one per role | error |
 
-The last check is the valuable one. It catches the mistake that actually
+The fifth check is the valuable one. It catches the mistake that actually
 happens: you change the selection in text and forget the model, or change the
 model and forget the text.
 
@@ -169,6 +214,10 @@ travel line, the datum the parent needs.
 This is ADR-002's reasoning applied one level out: depend on geometry you
 control, not on geometry that will be replaced.
 
+The document is `cad/<role>.FCStd` in the role module. Its `IF_` frames carry the names of the
+ports of the generic part ([ADR-015](decisions/2026-10-07_port-and-frame-share-a-name.md)), so
+they stay the same for every brand.
+
 > **Prove it before you rely on it.** Build a two-brand test on real geometry,
 > swap the brand, and confirm the parent holds. If it does not, keep one role
 > document per brand sharing one reference sketch and link the right one.
@@ -190,6 +239,7 @@ work.
 | Case | What it means | What to do |
 | --- | --- | --- |
 | **Drop-in equal** | Same envelope, hole pattern and height | Not a design change. One row, an `equiv_class` tag naming the interchange group, and the buying system takes either. |
+| **Same interface, other values** | Same holes, but another gap or block length | A realisation with an override file. Design our parts for both brands where you can. |
 | **Different part, same role** | Mounting differs, the role still holds | Change `selected`, re-place the part against the role's datums. Nothing above the role moves. |
 | **Different role** | A profile rail becomes a round shaft | A real design change. The role module changes and its requirements are reviewed again. |
 
@@ -214,14 +264,23 @@ Use a role module when the part has requirements, an interface, or a place in
 the assembly that a different brand would disturb. Use a row for everything
 else.
 
+**A guide, an encoder or a motor is never "just a row".** It carries requirements, it sets
+dimensions of our parts, and its brand changes. Give it a role module, also inside a family.
+
 ---
 
 ## Recipes
 
 ### Add a role
 
-1. `modules/<role>/okh.toml` with `[role]` and any `[[consumes-interface]]`.
-2. `modules/<role>/architecture/<role>.sysml` with the requirements, traced up.
+`doqs scaffold role <parent> <role> --job <Job> --part <brand>/<family>#<pn> --realisation <name>`
+writes steps 1 and 2 for you. By hand:
+
+1. `modules/<role>/okh.toml` with `[role]` and any `[[consumes-interface]]`
+   ([templates/role/role-okh.toml](../templates/role/role-okh.toml)).
+2. `modules/<role>/architecture/<role>.sysml` with the requirements, traced up, and the
+   `abstract part def` of the job with its interfaces. Add the brand with
+   `doqs use-part ... --job <Job>`: it writes the realisation in `architecture/realisations.sysml`.
 3. `modules/<role>/cad/<role>.FCStd`: the reference geometry, then a link to the
    selected library document, placed against it.
 4. Point `[[hasComponent]]` in the parent's `okh.toml` at the role.
@@ -237,6 +296,13 @@ else.
 
 The parent assembly is not opened and not edited.
 
+### Keep two brands built side by side
+
+1. Add a `[[role.realisation]]` per brand, each with its parts, its override file and, if needed,
+   its own document.
+2. Add a `[[configuration]]` in the module that owns the parameters, one per combination.
+3. `resolve_params.py --module <module> --configuration <name>` writes the active parameters.
+
 ### Record an alternative you evaluated
 
 Add it to `approved`. Validation then holds it to the same interface rules as
@@ -250,3 +316,4 @@ the selected part, so the record cannot rot into a wrong claim.
 - [Architecture: modules](architecture/modules.md) and [interfaces](architecture/interfaces.md) — folder layout and interfaces
 - [Naming](naming.md) — why a role is named after its job
 - [Variants](variants.md) — our own product families, which work differently
+- [From requirements to CAD](requirements-to-cad.md) — the whole chain, with a worked example

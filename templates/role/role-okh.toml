@@ -1,0 +1,46 @@
+# Copy to <module>/modules/<job>/okh.toml: a ROLE module.
+#
+# A role names the JOB a bought part fills (a guide, an encoder, a motor),
+# never the product. It can sit in a machine repository or inside a product
+# family module. See doqs/docs/roles.md and doqs/docs/requirements-to-cad.md.
+okhv     = "OKH-LOSHv1.0"
+name     = "Linear Guide"
+repo     = "https://github.com/ORG/REPO/tree/main/modules/compact-stage/modules/linear-guide"
+version  = "0.1.0"
+license  = "CERN-OHL-S-2.0"
+licensor = "ORG"
+function = "Guides the carriage on the base: two rails and four blocks."
+
+[role]
+# Repository-root-relative path of the mounted parts library.
+library  = "modules/stoq"
+# What you buy today. It must also be in `approved`.
+selected = "hiwin/qeh-block#QEH15SAZAH"
+# Every part someone checked against this role's requirements, with the
+# maker's own data sheet.
+approved = [
+  "hiwin/egr-rail#EGR15U418H",
+  "hiwin/qeh-block#QEH15SAZAH",
+  "thk/ssr-rail#SSR15X-418LY",
+  "thk/ssr-xv-block#SSR15XV1UU",
+]
+
+# One realisation per brand design that stays built and checked.
+# A configuration in the parent picks one: options = ["linear-guide#hiwin"].
+[[role.realisation]]
+name     = "hiwin"
+parts    = ["hiwin/egr-rail#EGR15U418H", "hiwin/qeh-block#QEH15SAZAH"]
+params   = "cad/params/options/hiwin.csv"   # optional, relative to this module
+document = "cad/linear-guide-hiwin.FCStd"   # optional: one document per brand
+
+[[role.realisation]]
+name     = "thk"
+parts    = ["thk/ssr-rail#SSR15X-418LY", "thk/ssr-xv-block#SSR15XV1UU"]
+params   = "cad/params/options/thk.csv"
+document = "cad/linear-guide-thk.FCStd"
+
+# The interface this job needs, written from OUR side. Every approved part
+# must provide it in its library family's okh.toml.
+[[consumes-interface]]
+name    = "GuideBlock15MountInterface"
+version = "1.0"

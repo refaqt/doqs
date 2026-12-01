@@ -1,0 +1,8 @@
+# A SPARSE option override for one realisation of a role.
+# It overrides the parameters of the module that owns cad/params/default.csv
+# (the parent), when a [[configuration]] picks this realisation.
+# Only the values that differ for this brand. The numbers below are
+# placeholders: take each one from the maker's data sheet and cite the page.
+alias,value,unit,basis,source,description
+guide_block_gap,4.5,mm,catalogue,stoq:thk/ssr-xv-block (data sheet page: to check),Gap between the rail foot and the underside of a guide block
+guide_block_l,59.3,mm,catalogue,stoq:thk/ssr-xv-block (data sheet page: to check),Length of a guide block with its lubrication unit

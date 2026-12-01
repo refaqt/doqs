@@ -38,4 +38,4 @@ follows from it. The guide that explains how to use the result lives in `docs/`.
 | 2026-11-10 | [ADR-021 — Our licence files name Refaqt as the copyright owner](2026-11-10_copyright-notice.md) | Accepted |
 | 2026-11-26 | [ADR-022 — Agents read less at the start, and run commands instead of prose](2026-11-26_lean-agent-context.md) | Accepted |
 | 2026-11-30 | [ADR-023 — Parts that are sold only as a set](2026-11-30_parts-sold-as-a-set.md) | Proposed |
-| 2026-11-30 | [ADR-024 — Generic parts from requirements to CAD, and variants by brand](2026-11-30_generic-parts-and-variants.md) | Proposed |
+| 2026-11-30 | [ADR-024 — Generic parts from requirements to CAD, and variants by brand](2026-11-30_generic-parts-and-variants.md) | Accepted |

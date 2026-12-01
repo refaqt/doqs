@@ -481,7 +481,7 @@ def cmd_list() -> int:
         ("restore-private …", "Copy non-shared supplier files from the private library"),
         ("unshare …", "Take files we may not share any more out of git, keep them on disk"),
         ("compare-own …", "Compare an own model with the brand's, writing only results"),
-        ("scaffold …", "Create a module, an own part, a library brand or a family"),
+        ("scaffold …", "Create a module, an own part, a role, a library brand or a family"),
         ("add-part …", "Take a supplier's part into the private and public libraries"),
         ("wrap …", "Build a library part's FreeCAD wrapper from its STEP, with colours and frames"),
         ("use-part …", "Put a library part into a machine module: BOM row, manifest, SysML"),

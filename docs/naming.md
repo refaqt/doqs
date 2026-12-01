@@ -23,6 +23,7 @@ Canonical rules for **machines**, **modules**, **parts**, and **version fields**
 | Family option module | `drive-stepper`, `feedback-linear` — `<axis>-<value>`, under the core's `modules/` |
 | Family composition module | `linear-stage-servo-linear` — `<core>-<option>-<option>` |
 | Instance module (consumer repo) | `x-stage`, `y-stage` — name the **role in this machine**, not the product bought |
+| Role module | `linear-guide`, `linear-encoder` — the **job** a bought part fills; also inside a family module, under its `modules/` |
 | Adapter | `modules/adapters/<from>-to-<to>/` e.g. `spindle-mount-v1-to-v2` |
 
 **Do not** encode dimensions or materials in module folder names. A composition
@@ -156,7 +157,22 @@ plus `brand_pn`. See [ADR-006](decisions/2026-09-18_money-out-of-the-bom.md).
 
 **Pattern:** `{Assembly}{Role}Interface` (PascalCase), e.g. `XAxisOutputInterface`, `FrameMountInterface`.
 
-Interface **version** lives in `okh.toml` (`version = "1.0"`), not in folder or file names.
+The interface **major version** is part of the SysML `port def` name (`FrameMountInterface_v1`).
+In `okh.toml` the name has no suffix and the version is a field (`version = "1.0"`). Folder and
+file names never carry it. See [architecture/interfaces.md](architecture/interfaces.md).
+
+Write an interface from **our** side: it names what our part offers (`BlockMountInterface`), not
+the bought part that uses it (`HiwinBlockInterface`). It is the same for every brand.
+
+### SysML part names: the job, not the brand
+
+A `part def` for a bought part names the **job**: `LinearGuide`, `GuideBlock`, `ReadHead`. It is
+`abstract` and its `doc` names no brand. Each brand that fills the job is a **realisation**, a
+`part def` that specialises the generic one, named `<Brand><Series><Job>`:
+`part def HiwinQe15Guide :> LinearGuide`. Realisations live only in `architecture/realisations.sysml`.
+A check warns when a generic part names a brand from a mounted parts library. The word list is in
+the [naming lexicon](naming-lexicon.md); the full chain is in
+[From requirements to CAD](requirements-to-cad.md).
 
 ### Mounting frame names
 

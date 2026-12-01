@@ -18,6 +18,10 @@ DOQS splits variation along one line, and nearly everything follows from it:
 |---|---|---|
 | **Numbers only** — 300 mm vs 500 mm travel | A parametric `[[model]]` on the shared core: `cad/params/<model>.csv` | One sparse CSV, one length-table row |
 | **Architecture** — stepper vs servo, encoder or none | A nested **option module** plus a thin **composition module** | One option module, one thin composition |
+| **Same job, other brand** — a HIWIN or a THK guide | A **role module** with one realisation per brand, and a `[[configuration]]` that picks one per role | One realisation, one sparse override file |
+
+The third row is not a new architecture and not a length. Our parts stay the same; only the bought
+part and a few parameter values change. See [From requirements to CAD](requirements-to-cad.md).
 
 Do not flatten these into each other. A model slug like `800mm-servo-linear`
 mixes both axes and turns the catalogue into a cartesian `[[model]]` list.
@@ -68,6 +72,10 @@ fourth, ask whether a parameter can absorb the difference. A cover strip, a hole
 pattern every carriage tolerates, or a fastener length that follows travel is a
 parameter. Prefer over-holing a shared carriage to a second carriage module,
 unless the holes hurt stiffness, sealing, or the machining setup.
+
+The same rule holds for brands. Design the parts we make for **every approved brand** of a bought
+part: size a pocket for the larger read head, so one carriage takes both. Only when that hurts
+stiffness, sealing or machining does our part get two versions, and then it is an option module.
 
 ---
 
@@ -121,6 +129,28 @@ Two outputs, deliberately different in lifecycle:
 |---|---|---|
 | `cad/params.csv` | No — gitignored | The single **active** model. Feeds `cad_sync_params.py` and BOM resolution. `export_variant.py` resolves its own copy and never writes this file |
 | `cad/params-table.csv` | **Yes** | Dense, one row per model. Becomes the FreeCAD Configuration Table |
+
+### Option overrides from realisations
+
+A role module can hold one more kind of sparse override: `cad/params/options/<realisation>.csv`,
+with the values that differ for one brand. They override the parameters of the module that owns
+`cad/params/default.csv`. A `[[configuration]]` in that module names a model and one realisation
+per role:
+
+```toml
+[[configuration]]
+name    = "thk-rsf"
+model   = "default"
+options = ["linear-guide#thk", "linear-encoder#rsf"]
+```
+
+```bash
+python doqs/scripts/resolve_params.py --module modules/compact-stage --configuration thk-rsf
+```
+
+The merge order is: `default.csv`, then the model, then each option file in the order listed.
+`cad/params-table.csv` still has one row per model; option files are not models. See
+[roles.md](roles.md#realisations-more-than-one-brand-kept-alive).
 
 ---
 
@@ -479,6 +509,11 @@ core does not declare, a duplicate name, or a lowercase id.
 7. `bash doqs.sh check`.
 
 No new module. No new submodule. No new repository.
+
+### Add a brand of a bought part
+
+Not an option module. Add a realisation to the role module and a `[[configuration]]`: see
+[From requirements to CAD](requirements-to-cad.md#add-a-brand).
 
 ### Add an option
 

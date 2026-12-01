@@ -246,7 +246,9 @@ def declared_models(module_dir: Path) -> list[str]:
     directory = params_dir(module_dir)
     if not directory.is_dir():
         return []
-    names = sorted(p.stem for p in directory.glob("*.csv"))
+    # Only the files directly in cad/params/. A role's brand overrides live in
+    # cad/params/options/ of the role module and are not models.
+    names = sorted(p.stem for p in directory.glob("*.csv") if p.is_file())
     return ["default"] + [n for n in names if n != "default"]
 
 
@@ -325,6 +327,84 @@ def resolve_model(module_dir: Path, model: str = "default") -> dict[str, dict[st
         resolved_row["value"] = values.get(alias, row.get("value", ""))
         out[alias] = resolved_row
     return out
+
+
+def resolve_option(module_dir: Path, option: str) -> Path | None:
+    """The override file of one realisation: ``<role>#<realisation>``.
+
+    ``<role>`` is the role module under ``module_dir/modules/``. Returns the
+    path of the realisation's ``params`` file, or None when the realisation
+    changes no parameter. Raises ParamError when the role or the realisation
+    does not exist. See docs/requirements-to-cad.md.
+    """
+    job, sep, name = option.partition("#")
+    if not sep or not job or not name:
+        raise ParamError(f"option {option!r} must be <role module>#<realisation>, like linear-guide#hiwin")
+    role_dir = module_dir / "modules" / job
+    okh = role_dir / "okh.toml"
+    if not okh.is_file():
+        raise ParamError(f"option {option!r}: no role module at modules/{job}/")
+    try:
+        with open(okh, "rb") as f:
+            manifest = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ParamError(f"{okh}: {exc}") from exc
+    role = manifest.get("role")
+    if not isinstance(role, dict):
+        raise ParamError(f"option {option!r}: modules/{job}/okh.toml has no [role]")
+    for entry in role.get("realisation", []) or []:
+        if isinstance(entry, dict) and str(entry.get("name", "")) == name:
+            params = entry.get("params")
+            if not params:
+                return None
+            path = role_dir / str(params)
+            if not path.is_file():
+                raise ParamError(f"option {option!r}: params file not found: modules/{job}/{params}")
+            return path
+    raise ParamError(f"option {option!r}: modules/{job} has no realisation named {name!r}")
+
+
+def configuration(module_dir: Path, name: str) -> dict:
+    """The ``[[configuration]]`` entry called ``name`` in the module's okh.toml."""
+    okh = module_dir / "okh.toml"
+    try:
+        with open(okh, "rb") as f:
+            manifest = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ParamError(f"{okh}: {exc}") from exc
+    for entry in manifest.get("configuration", []) or []:
+        if isinstance(entry, dict) and str(entry.get("name", "")) == name:
+            return entry
+    known = [str(e.get("name")) for e in manifest.get("configuration", []) or [] if isinstance(e, dict)]
+    raise ParamError(f"no [[configuration]] {name!r} in {okh} (known: {', '.join(known) or 'none'})")
+
+
+def resolve_configuration(module_dir: Path, name: str) -> tuple[str, dict[str, dict[str, str]]]:
+    """Merge ``default``, the configuration's model, then each option, in order.
+
+    Returns the model slug and the resolved rows, like ``resolve_model``.
+    A later file wins over an earlier one: the brand overrides come last.
+    """
+    entry = configuration(module_dir, name)
+    model = str(entry.get("model") or "default")
+    directory = params_dir(module_dir)
+    merged = load_param_csv(directory / "default.csv")
+    if model != "default":
+        override_path = directory / f"{model}.csv"
+        if not override_path.exists():
+            raise ParamError(f"configuration {name!r}: unknown model {model!r}")
+        merged = merge_params(merged, load_param_csv(override_path))
+    for option in entry.get("options", []) or []:
+        path = resolve_option(module_dir, str(option))
+        if path is not None:
+            merged = merge_params(merged, load_param_csv(path))
+    values = resolve(merged)
+    out: dict[str, dict[str, str]] = {}
+    for alias, row in merged.items():
+        resolved_row = dict(row)
+        resolved_row["value"] = values.get(alias, row.get("value", ""))
+        out[alias] = resolved_row
+    return model, out
 
 
 def write_param_csv(path: Path, rows: dict[str, dict[str, str]], *, header: str = "") -> None:

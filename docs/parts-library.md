@@ -510,7 +510,11 @@ subdirectory. The size of the repository you choose is the size you get.
 ### Add a family
 
 1. `modules/<brand>/modules/<family>/okh.toml` with `[brand]` and, where the
-   family has a mechanical interface, `[[provides-interface]]`.
+   family has a mechanical interface, `[[provides-interface]]`. **A family whose parts fill a
+   role** (guides, encoders, motors) must declare it: a role's check compares this entry with the
+   interface the role consumes, and without it the check has nothing to compare. Name the
+   interface after the job, not the brand: `GuideBlock15MountInterface`. See
+   [From requirements to CAD](requirements-to-cad.md).
 2. `bom/parts.csv` with the parts you know about.
 3. `python doqs/doqs.py check`.
 
