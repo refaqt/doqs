@@ -432,11 +432,19 @@ The FreeCAD window does not read visibility from the document itself. It reads
 it from the view data in the file (`GuiDocument.xml`). A save without the
 window writes no view data, and the window then opens every object hidden. So
 `cad_build.save()` writes the view data after a headless save, from the
-visibility the document stores. Every doqs tool that saves a file uses it. If
+visibility the document stores. It reads the old view data from the file
+before the save and changes only `Visibility` in it. Colours, the camera and
+the `Proxy` of each Python object (an Assembly joint, a Fasteners screw) stay
+as FreeCAD saved them. Without that `Proxy`, FreeCAD 1.1 gives the joint the
+number 1 as its view provider, and every recompute of the assembly fails. A new
+joint or screw gets the `Proxy` that FreeCAD uses for it (`VIEW_PROXIES` in
+`scripts/cad_rules.py`); add a line there for another Python workbench. Every
+doqs tool that saves a file uses `cad_build.save()`. If
 your own script saves a document, call `cad_build.save(doc)` or
 `cad_build.save(doc, path)`, never `doc.save()`. `validate_cad.py` warns about
-a committed file without view data. See
-[the mistake note](mistakes/2026-10-20_headless-builds-opened-hidden.md).
+a committed file without view data. See the mistake notes on
+[hidden objects](mistakes/2026-10-20_headless-builds-opened-hidden.md) and on
+[broken joints](mistakes/2026-12-03_short-view-data-broke-the-joints.md).
 
 The rule is checked twice. `run()` stops and undoes the build when a Body is left
 outside a Part, so the mistake never reaches your screen or the file.

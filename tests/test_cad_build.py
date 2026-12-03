@@ -925,6 +925,34 @@ class TestSaveWritesViewData(unittest.TestCase):
         self.doc.saveAs.assert_called_once_with(str(self.fcstd))
         self.assertTrue(cad_rules.has_view_data(self.fcstd))
 
+    def test_headless_save_keeps_the_view_data_the_file_had(self):
+        """FreeCADCmd drops GuiDocument.xml; save() puts the old one back, updated."""
+        with zipfile.ZipFile(self.fcstd, "a") as archive:
+            archive.writestr(
+                cad_rules.VIEW_DATA,
+                '<Document SchemaVersion="1"><ViewProviderData Count="1">'
+                '<ViewProvider name="Part"><Properties Count="2">'
+                '<Property name="Proxy" type="App::PropertyPythonObject" status="1">'
+                '<Python value="bnVsbA==" encoded="yes" module="M" class="C"/></Property>'
+                '<Property name="Visibility" type="App::PropertyBool" status="1">'
+                '<Bool value="false"/></Property></Properties></ViewProvider>'
+                '</ViewProviderData><Camera settings="kept"/></Document>')
+        with zipfile.ZipFile(self.fcstd) as archive:
+            document = archive.read("Document.xml")
+
+        def headless_save():
+            with zipfile.ZipFile(self.fcstd, "w") as archive:
+                archive.writestr("Document.xml", document)
+
+        self.doc.save.side_effect = headless_save
+        with mock.patch.dict(sys.modules, {"FreeCAD": types.SimpleNamespace(GuiUp=False)}):
+            cad_build.save(self.doc)
+        with zipfile.ZipFile(self.fcstd) as archive:
+            text = archive.read(cad_rules.VIEW_DATA).decode()
+        self.assertIn('module="M" class="C"', text)
+        self.assertIn('settings="kept"', text)
+        self.assertIn('<Bool value="true" />', text)
+
     def test_save_in_the_window_leaves_the_file_to_freecad(self):
         with mock.patch.dict(sys.modules, {"FreeCAD": types.SimpleNamespace(GuiUp=True)}):
             cad_build.save(self.doc)

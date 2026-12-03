@@ -377,21 +377,129 @@ def saved_visibility(fcstd: Path) -> list[tuple[str, bool]]:
     return states
 
 
-def view_data_xml(states: list[tuple[str, bool]]) -> str:
-    """The smallest view data that makes the window show what Document.xml says.
+#: The view provider class that FreeCAD with a window pairs with a Python
+#: object, by the object's own ``(module, class)`` in Document.xml. Document.xml
+#: names only the object's class, so a file saved without the window cannot
+#: tell which class draws it. Without this entry the window gives the object's
+#: view provider the number 1 as its ``Proxy``, and every Assembly recompute
+#: then fails on the joints. Read from a file saved by FreeCAD 1.1 with a window.
+#: See docs/mistakes/2026-12-03_short-view-data-broke-the-joints.md.
+VIEW_PROXIES = {
+    ("JointObject", "Joint"): ("JointObject", "ViewProviderJoint"),
+    ("JointObject", "GroundedJoint"): ("JointObject", "ViewProviderGroundedJoint"),
+    ("FastenersCmd", "FSScrewObject"): ("FastenersCmd", "FSViewProviderTree"),
+}
 
-    One view provider per object, with only its ``Visibility``. The window
-    gives every other display setting its default value.
-    """
-    root = ET.Element("Document", SchemaVersion="1")
-    providers = ET.SubElement(root, "ViewProviderData", Count=str(len(states)))
-    for name, visible in states:
-        provider = ET.SubElement(providers, "ViewProvider", name=name)
-        props = ET.SubElement(provider, "Properties", Count="1")
+#: What the view providers above save as their state: JSON ``null``, base64.
+_EMPTY_PROXY_STATE = "bnVsbA=="
+
+
+def _object_proxies(fcstd: Path) -> dict[str, tuple[str, str]]:
+    """``{name: (module, class)}`` of every Python object in Document.xml."""
+    data = _object_data(fcstd)
+    if data is None:
+        return {}
+    _, objects = data
+    found = {}
+    for obj in objects:
+        for prop in obj.findall("./Properties/Property"):
+            if prop.get("name") == "Proxy":
+                python = prop.find("Python")
+                if python is not None and python.get("module"):
+                    found[obj.get("name", "")] = (python.get("module"), python.get("class", ""))
+                break
+    return found
+
+
+def _set_visibility(provider, visible: bool) -> None:
+    """Set the ``Visibility`` of one view provider element, adding it if needed."""
+    props = provider.find("Properties")
+    if props is None:
+        props = ET.SubElement(provider, "Properties", Count="0")
+    for prop in props.findall("Property"):
+        if prop.get("name") == "Visibility":
+            flag = prop.find("Bool")
+            if flag is None:
+                flag = ET.SubElement(prop, "Bool")
+            flag.set("value", "true" if visible else "false")
+            return
+    prop = ET.SubElement(
+        props, "Property", name="Visibility", type="App::PropertyBool", status="1"
+    )
+    ET.SubElement(prop, "Bool", value="true" if visible else "false")
+    props.set("Count", str(len(props.findall("Property"))))
+
+
+def _new_provider(name: str, view_proxy):
+    """A view provider element for an object the old view data does not know."""
+    provider = ET.Element("ViewProvider", name=name)
+    props = ET.SubElement(provider, "Properties", Count="0")
+    if view_proxy is not None:
         prop = ET.SubElement(
-            props, "Property", name="Visibility", type="App::PropertyBool", status="1"
+            props, "Property", name="Proxy", type="App::PropertyPythonObject", status="1"
         )
-        ET.SubElement(prop, "Bool", value="true" if visible else "false")
+        ET.SubElement(
+            prop, "Python", value=_EMPTY_PROXY_STATE, encoded="yes",
+            module=view_proxy[0], **{"class": view_proxy[1]},
+        )
+        props.set("Count", "1")
+    return provider
+
+
+def _parse_view_data(previous):
+    """The root of earlier view data, or ``None`` when it cannot be used."""
+    if not previous:
+        return None
+    try:
+        root = ET.fromstring(previous)
+    except ET.ParseError:
+        return None
+    if root.tag != "Document" or root.get("SchemaVersion") != "1":
+        return None
+    if root.find("ViewProviderData") is None:
+        return None
+    return root
+
+
+def view_data_xml(states, previous=None, proxies=None, names=None) -> str:
+    """View data that makes the window show what Document.xml says.
+
+    ``states`` is ``(name, visible)`` for every object, in document order.
+    ``previous`` is the view data the file held before a save without the
+    window, as bytes or text. Its view providers are kept whole, with their
+    ``Proxy``, colours and other settings: only ``Visibility`` changes.
+    Objects it does not know get a view provider with ``Visibility`` and, for
+    a Python object in ``VIEW_PROXIES``, the ``Proxy`` the window needs.
+    ``proxies`` is ``{name: (module, class)}`` of the Python objects.
+    ``names`` lists every object in the document: an object without a
+    ``Visibility`` keeps its old view provider as it is. Objects that left the
+    document lose their view provider.
+
+    The ``Camera`` element is always there: FreeCAD stops reading the file
+    without it ("Reading failed from embedded file: GuiDocument.xml").
+    """
+    proxies = proxies or {}
+    root = _parse_view_data(previous)
+    if root is None:
+        root = ET.Element("Document", SchemaVersion="1")
+        ET.SubElement(root, "ViewProviderData", Count="0")
+    providers = root.find("ViewProviderData")
+    old = {vp.get("name"): vp for vp in providers.findall("ViewProvider")}
+    for vp in list(providers):
+        providers.remove(vp)
+    shown = dict(states)
+    order = [name for name, _ in states]
+    order += [name for name in names or () if name not in shown and name in old]
+    for name in order:
+        provider = old.get(name)
+        if provider is None:
+            provider = _new_provider(name, VIEW_PROXIES.get(proxies.get(name)))
+        if name in shown:
+            _set_visibility(provider, shown[name])
+        providers.append(provider)
+    providers.set("Count", str(len(order)))
+    if root.find("Camera") is None:
+        ET.SubElement(root, "Camera", settings="")
     return "<?xml version='1.0' encoding='utf-8'?>\n" + ET.tostring(root, encoding="unicode")
 
 
@@ -404,18 +512,36 @@ def has_view_data(fcstd: Path) -> bool:
         return False
 
 
-def write_view_data(fcstd: Path) -> int:
+def read_view_data(fcstd: Path):
+    """The view data a `.FCStd` holds now, as bytes, or ``None``.
+
+    Read it before a save without the window, because that save drops it.
+    """
+    try:
+        with zipfile.ZipFile(fcstd) as archive:
+            return archive.read(VIEW_DATA)
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return None
+
+
+def write_view_data(fcstd: Path, previous=None) -> int:
     """Write view data into a `.FCStd` saved without the window. Returns the count.
 
     The visibility comes from the file's own Document.xml, so the window shows
-    exactly what the build set. Any view data already there is replaced: it
-    may describe objects an earlier build made. Every other part of the file
+    exactly what the build set. ``previous`` is the view data from before the
+    save (see ``read_view_data``); without it, the view data in the file is
+    used. That view data is updated, not replaced, so each Python object keeps
+    the view provider class FreeCAD saved for it. Every other part of the file
     is copied unchanged.
     """
     fcstd = Path(fcstd)
     states = saved_visibility(fcstd)
     if not states:
         return 0
+    if previous is None:
+        previous = read_view_data(fcstd)
+    names = list((_object_data(fcstd) or ({}, []))[0])
+    xml = view_data_xml(states, previous, _object_proxies(fcstd), names)
     tmp = fcstd.with_name(fcstd.name + ".tmp")
     with zipfile.ZipFile(fcstd) as source, zipfile.ZipFile(
         tmp, "w", zipfile.ZIP_DEFLATED
@@ -423,7 +549,7 @@ def write_view_data(fcstd: Path) -> int:
         for item in source.infolist():
             if item.filename != VIEW_DATA:
                 target.writestr(item, source.read(item.filename))
-        target.writestr(VIEW_DATA, view_data_xml(states))
+        target.writestr(VIEW_DATA, xml)
     tmp.replace(fcstd)
     return len(states)
 
