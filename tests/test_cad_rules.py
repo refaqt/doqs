@@ -607,6 +607,158 @@ def _visibility_document_xml(states):
     )
 
 
+_VIEW_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "view-data" / "GuiDocument.xml"
+
+
+def _assembly_document_xml(objects):
+    """A Document.xml: ``[(type, name, visible, (module, class) or None)]``."""
+    listed = "".join(f'<Object type="{t}" name="{n}" id="{i}"/>'
+                     for i, (t, n, _, _) in enumerate(objects))
+    data = ""
+    for _, name, visible, proxy in objects:
+        props = ('<Property name="Visibility" type="App::PropertyBool" status="1">'
+                 f'<Bool value="{"true" if visible else "false"}"/></Property>')
+        if proxy:
+            props += ('<Property name="Proxy" type="App::PropertyPythonObject" status="1">'
+                      f'<Python value="bnVsbA==" encoded="yes" module="{proxy[0]}"'
+                      f' class="{proxy[1]}"/></Property>')
+        data += f'<Object name="{name}"><Properties>{props}</Properties></Object>'
+    return (
+        '<?xml version="1.0" encoding="utf-8"?><Document SchemaVersion="4">'
+        f'<Objects Count="{len(objects)}">{listed}</Objects>'
+        f'<ObjectData Count="{len(objects)}">{data}</ObjectData></Document>'
+    )
+
+
+def _view_root(fcstd):
+    import xml.etree.ElementTree as ET
+
+    with zipfile.ZipFile(fcstd) as archive:
+        return ET.fromstring(archive.read(cad_rules.VIEW_DATA))
+
+
+def _view_providers(root):
+    """``{name: (visible, (module, class) or None)}`` from parsed view data."""
+    found = {}
+    for vp in root.iter("ViewProvider"):
+        visible, proxy = None, None
+        for prop in vp.iter("Property"):
+            if prop.get("name") == "Visibility":
+                visible = prop.find("Bool").get("value") == "true"
+            if prop.get("name") == "Proxy":
+                python = prop.find("Python")
+                proxy = (python.get("module"), python.get("class"))
+        found[vp.get("name")] = (visible, proxy)
+    return found
+
+
+class TestViewDataKeepsViewProviders(unittest.TestCase):
+    """A save without the window keeps what FreeCAD needs for Python objects.
+
+    Short view data with only ``Visibility`` made FreeCAD 1.1 stop reading the
+    file, and gave every joint and screw the number 1 as its view provider:
+    every Assembly recompute then failed. See
+    docs/mistakes/2026-12-03_short-view-data-broke-the-joints.md.
+    """
+
+    JOINT = ("JointObject", "Joint")
+    GROUNDED = ("JointObject", "GroundedJoint")
+    SCREW = ("FastenersCmd", "FSScrewObject")
+    JOINT_VIEW = ("JointObject", "ViewProviderJoint")
+    GROUNDED_VIEW = ("JointObject", "ViewProviderGroundedJoint")
+    SCREW_VIEW = ("FastenersCmd", "FSViewProviderTree")
+
+    def setUp(self):
+        self._tmp = Path(tempfile.mkdtemp(prefix="doqs-view-proxy-"))
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+        self.fcstd = self._tmp / "assembly.FCStd"
+        self.previous = _VIEW_FIXTURE.read_bytes()
+
+    def write(self, objects, view_data=None):
+        """A file as a save without the window leaves it: no view data."""
+        with zipfile.ZipFile(self.fcstd, "w") as archive:
+            archive.writestr("Document.xml", _assembly_document_xml(objects))
+            if view_data is not None:
+                archive.writestr(cad_rules.VIEW_DATA, view_data)
+
+    def test_the_fixture_is_what_freecad_saved(self):
+        import xml.etree.ElementTree as ET
+
+        providers = _view_providers(ET.fromstring(self.previous))
+        self.assertEqual(providers["Joint006"][1], self.JOINT_VIEW)
+        self.assertEqual(providers["GroundedJoint"][1], self.GROUNDED_VIEW)
+        self.assertEqual(providers["preload_screw_end"][1], self.SCREW_VIEW)
+
+    def test_old_view_data_keeps_every_proxy_and_only_visibility_changes(self):
+        self.write([
+            ("Assembly::AssemblyObject", "Assembly", False, None),
+            ("App::Link", "base", True, None),
+            ("App::FeaturePython", "GroundedJoint", True, self.GROUNDED),
+            ("App::FeaturePython", "Joint006", False, self.JOINT),
+            ("Part::FeaturePython", "preload_screw_end", True, self.SCREW),
+        ])
+        self.assertEqual(cad_rules.write_view_data(self.fcstd, self.previous), 5)
+        root = _view_root(self.fcstd)
+        self.assertEqual(_view_providers(root), {
+            "Assembly": (False, None),
+            "base": (True, None),
+            "GroundedJoint": (True, self.GROUNDED_VIEW),
+            "Joint006": (False, self.JOINT_VIEW),
+            "preload_screw_end": (True, self.SCREW_VIEW),
+        })
+        self.assertIn("OrthographicCamera", root.find("Camera").get("settings"))
+        names = [p.get("name") for p in root.iter("Property")]
+        self.assertIn("ShapeAppearance", names)
+
+    def test_the_view_data_in_the_file_is_updated_when_no_old_copy_is_given(self):
+        self.write([("App::FeaturePython", "Joint006", True, self.JOINT)], self.previous)
+        cad_rules.write_view_data(self.fcstd)
+        self.assertEqual(_view_providers(_view_root(self.fcstd)),
+                         {"Joint006": (True, self.JOINT_VIEW)})
+
+    def test_new_python_objects_get_the_view_provider_class_freecad_uses(self):
+        self.write([
+            ("Assembly::AssemblyObject", "Assembly", True, None),
+            ("App::FeaturePython", "GroundedJoint", False, self.GROUNDED),
+            ("App::FeaturePython", "Joint", False, self.JOINT),
+            ("Part::FeaturePython", "Screw", True, self.SCREW),
+            ("App::FeaturePython", "Unknown", True, ("SomeWorkbench", "Thing")),
+        ])
+        cad_rules.write_view_data(self.fcstd)
+        self.assertEqual(_view_providers(_view_root(self.fcstd)), {
+            "Assembly": (True, None),
+            "GroundedJoint": (False, self.GROUNDED_VIEW),
+            "Joint": (False, self.JOINT_VIEW),
+            "Screw": (True, self.SCREW_VIEW),
+            "Unknown": (True, None),
+        })
+
+    def test_view_data_always_has_a_camera(self):
+        self.write([("App::Part", "Part", True, None)])
+        cad_rules.write_view_data(self.fcstd)
+        root = _view_root(self.fcstd)
+        self.assertEqual([child.tag for child in root], ["ViewProviderData", "Camera"])
+
+    def test_removed_objects_leave_and_new_ones_join(self):
+        self.write([
+            ("App::FeaturePython", "Joint006", True, self.JOINT),
+            ("App::Part", "New", True, None),
+        ])
+        cad_rules.write_view_data(self.fcstd, self.previous)
+        root = _view_root(self.fcstd)
+        self.assertEqual(_view_providers(root), {
+            "Joint006": (True, self.JOINT_VIEW),
+            "New": (True, None),
+        })
+        self.assertEqual(root.find("ViewProviderData").get("Count"), "2")
+
+    def test_unreadable_old_view_data_falls_back_to_new_view_data(self):
+        self.write([("App::FeaturePython", "Joint006", True, self.JOINT)])
+        cad_rules.write_view_data(self.fcstd, b"<not xml")
+        self.assertEqual(_view_providers(_view_root(self.fcstd)),
+                         {"Joint006": (True, self.JOINT_VIEW)})
+
+
 class TestViewData(unittest.TestCase):
     """A file saved without the window gets view data, so it opens visible."""
 

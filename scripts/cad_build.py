@@ -49,6 +49,7 @@ from cad_rules import (
     PART_TYPE,
     bodies_outside_part,
     is_assembly_path,
+    read_view_data,
     visibility_for,
     write_view_data,
 )
@@ -409,15 +410,25 @@ def save(doc, path=None):
 
     Without the window, FreeCAD saves no view data, and the window then opens
     every object hidden. So a save without the window writes that view data
-    from the visibility the document stores. Save the fingerprint after this,
+    from the visibility the document stores. It starts from the view data the
+    file held before the save, so each Python object (an Assembly joint, a
+    screw) keeps its view provider class. Save the fingerprint after this,
     because it records the checksum of the final file.
     """
+    headless = not getattr(sys.modules.get("FreeCAD"), "GuiUp", False)
+    previous = None
+    if headless:
+        for source in (path, getattr(doc, "FileName", "")):
+            if source and Path(source).is_file():
+                previous = read_view_data(Path(source))
+                if previous is not None:
+                    break
     if path is None:
         doc.save()
     else:
         doc.saveAs(str(path))
-    if not getattr(sys.modules.get("FreeCAD"), "GuiUp", False):
-        write_view_data(Path(doc.FileName))
+    if headless:
+        write_view_data(Path(doc.FileName), previous)
     return doc
 
 
