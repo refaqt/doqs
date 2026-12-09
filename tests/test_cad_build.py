@@ -567,9 +567,12 @@ class _TreeDocument:
     def addObject(self, type_id, name):
         obj = self._add(type_id, name)
         if type_id == cad_rules.FRAME_TYPE:
-            # A frame owns its axes and planes directly. They start hidden
-            # here, so a test proves that the build shows them.
+            # A frame owns its axes and planes directly. FreeCAD makes them
+            # visible, and so does this fake, so a test proves that the build
+            # hides them.
             obj.OriginFeatures = [self._add(t, n) for t, n in _ORIGIN_FEATURES]
+            for item in [obj, *obj.OriginFeatures]:
+                item.Visibility = True
         if type_id in _HAS_ORIGIN:
             # The origin starts visible here, so a test proves that the build
             # hides it and does not only leave it as it was.
@@ -838,16 +841,31 @@ class TestNewObjectsAreVisible(unittest.TestCase):
         self._run(lambda d, p: cad_build.body(d), doc)
         self.assertFalse(b.Visibility)
 
-    def test_a_new_frame_shows_with_its_axes(self):
+    def test_a_new_frame_is_hidden_with_its_axes(self):
         doc = _TreeDocument()
         f = cad_build.frame(doc, "IF_mount")
-        self.assertTrue(f.Visibility)
+        self.assertFalse(f.Visibility)
         self.assertEqual(len(f.OriginFeatures), 7)
-        self.assertTrue(all(o.Visibility for o in f.OriginFeatures))
+        self.assertFalse(any(o.Visibility for o in f.OriginFeatures))
         # The Part container's own coordinate system stays hidden.
         self.assertFalse(cad_build.part(doc).Origin.Visibility)
 
-    def test_run_shows_an_imported_solid_and_a_frame_but_not_the_origin(self):
+    def test_run_hides_a_new_joint(self):
+        doc = _TreeDocument("/m/x-axis/cad/assemblies/x-axis.FCStd")
+        joint_class = type("Joint", (), {"__module__": cad_rules.JOINT_MODULE})
+
+        def build(d, params):
+            d.addObject("Assembly::AssemblyObject", "Assembly")
+            joint = d.addObject("App::FeaturePython", "Joint")
+            joint.Proxy = joint_class()
+            joint.Visibility = True
+
+        self._run(build, doc)
+        by_name = {o.Name: o for o in doc.Objects}
+        self.assertTrue(by_name["Assembly"].Visibility)
+        self.assertFalse(by_name["Joint"].Visibility)
+
+    def test_run_shows_an_imported_solid_and_hides_a_frame_and_the_origin(self):
         doc = _TreeDocument()
 
         def build(d, params):
@@ -858,17 +876,17 @@ class TestNewObjectsAreVisible(unittest.TestCase):
         self._run(build, doc)
         by_name = {o.Name: o for o in doc.Objects}
         self.assertTrue(by_name["Part__Feature"].Visibility)
-        self.assertTrue(by_name["Frame"].Visibility)
-        self.assertTrue(all(o.Visibility for o in by_name["Frame"].OriginFeatures))
+        self.assertFalse(by_name["Frame"].Visibility)
+        self.assertFalse(any(o.Visibility for o in by_name["Frame"].OriginFeatures))
         self.assertFalse(by_name["Origin"].Visibility)
         self.assertFalse(any(o.Visibility for o in by_name["Origin"].OriginFeatures))
 
-    def test_a_frame_a_person_hid_stays_hidden_on_a_rerun(self):
+    def test_a_frame_a_person_showed_stays_shown_on_a_rerun(self):
         doc = _TreeDocument()
         f = cad_build.frame(doc, "IF_mount")
-        f.Visibility = False
+        f.Visibility = True
         self._run(lambda d, p: cad_build.frame(d, "IF_mount"), doc)
-        self.assertFalse(f.Visibility)
+        self.assertTrue(f.Visibility)
 
 
 class TestRunChecksTheTree(unittest.TestCase):

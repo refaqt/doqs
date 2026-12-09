@@ -36,7 +36,8 @@ headless is what CI has.
 ## Consequences
 
 - A wrapped part looks the same as one imported by hand: colours, a Part container on top,
-  visible objects and `IF_` frames at the origin.
+  visible objects and `IF_` frames at the origin. Since
+  [ADR-026](2026-12-09_frames-and-joints-saved-hidden.md), the frames are saved hidden.
 - The machine that runs `doqs wrap` needs a FreeCAD that can open a window. CI does not run
   it; the test suite runs the generated macros against a fake FreeCAD.
 - A window started for the job may show a dialog on a fresh FreeCAD profile. The open

@@ -65,6 +65,15 @@ Three gates, in order of how much damage they prevent:
     warning, and a failure with ``--strict-parametric``. See
     docs/mistakes/2026-10-20_headless-builds-opened-hidden.md.
 
+11. **Frames and joints are saved hidden.** A mounting frame (``IF_...``),
+    its axes, planes and point, and every Assembly joint are saved hidden.
+    Shown, they cover the parts in every assembly that links the part.
+    Read from the view data, so no FreeCAD is needed. ``doqs hide-frames``
+    fixes it. A warning, and a failure with ``--strict-visibility``. A
+    supplier file with a checksum in ``vendor-index.csv`` is skipped: its
+    bytes must not change. See
+    docs/decisions/2026-12-09_frames-and-joints-saved-hidden.md.
+
 Run from the machine repository root:
 
     python doqs/scripts/validate_cad.py
@@ -93,6 +102,7 @@ from cad_rules import (
     frames as read_frames,
     has_view_data,
     saved_visibility,
+    visible_frames_and_joints,
     hook_is_registered,
     is_lfs_pointer,
     is_assembly_path,
@@ -114,7 +124,8 @@ from naming_rules import (
     is_under_tooling_submodule,
     repo_root_from_script,
 )
-from validate_variants import git_tracked
+from library_rules import read_rows
+from validate_variants import VENDOR_INDEX, git_tracked
 
 SETTINGS_PATH = Path(".claude") / "settings.json"
 HOOK_PATH = Path(".claude") / "hooks" / "session-start.sh"
@@ -453,6 +464,66 @@ def report_view_data(documents: list[Path], root: Path, strict: bool) -> bool:
     return not strict
 
 
+def checksummed_documents(root: Path) -> set[Path]:
+    """Supplier `.FCStd` files whose bytes a `vendor-index.csv` checksum fixes.
+
+    A tool must not change them, so the visibility check and
+    ``doqs hide-frames`` leave them alone.
+    """
+    found: set[Path] = set()
+    for index in root.rglob(VENDOR_INDEX):
+        if is_under_tooling_submodule(index, root):
+            continue
+        _, rows = read_rows(index)
+        for row in rows:
+            relpath = (row.get("relpath") or "").strip()
+            if relpath.endswith(".FCStd") and (row.get("sha256") or "").strip():
+                found.add((index.parent / relpath).resolve())
+    return found
+
+
+def visibility_documents(root: Path) -> list[Path]:
+    """The documents whose frames and joints must be saved hidden.
+
+    In a machine repository: every document it is responsible for. In a
+    parts library: every `.FCStd`, own models and wrapped supplier parts,
+    because a machine links them all. Never a file with a supplier checksum.
+    """
+    if is_parts_library(root):
+        documents = [
+            p for p in sorted(root.rglob("*.FCStd"))
+            if not is_under_tooling_submodule(p, root)
+        ]
+    else:
+        documents = cad_documents(root)
+    fixed = checksummed_documents(root)
+    return [p for p in documents if p.resolve() not in fixed]
+
+
+def visibility_findings(documents: list[Path], root: Path) -> list[str]:
+    """One line per frame or joint that is saved visible."""
+    return [
+        f"{fcstd.relative_to(root).as_posix()}: {line}"
+        for fcstd in documents
+        for line in visible_frames_and_joints(fcstd)
+    ]
+
+
+def report_visibility(documents: list[Path], root: Path, strict: bool) -> bool:
+    """Print the visible frames and joints. False only when strict and any exist."""
+    findings = visibility_findings(documents, root)
+    if not findings:
+        print(f"ok    frames and joints: saved hidden in {len(documents)} documents")
+        return True
+    files = len({line.split(": ", 1)[0] for line in findings})
+    print(f"{'FAIL' if strict else 'WARN'}  frames and joints: {len(findings)} saved visible in "
+          f"{files} documents. They cover the parts in every assembly that links them. "
+          "Close the documents in FreeCAD, then run: python doqs/doqs.py hide-frames")
+    for line in findings:
+        print(f"      {line}")
+    return not strict
+
+
 #: Tools that used to be copied into a module's `cad/`, and where they live now.
 LEGACY_TOOL_COPIES = {
     "fingerprint.py": "doqs/scripts/cad_fingerprint.py",
@@ -596,7 +667,8 @@ def tracked_junk(root: Path) -> list[str]:
     ]
 
 
-def validate_parts_library(root: Path, strict_parametric: bool = False) -> bool:
+def validate_parts_library(root: Path, strict_parametric: bool = False,
+                           strict_visibility: bool = False) -> bool:
     """Our own models in a library. Supplier files are checked by checksum."""
     all_ok = True
     placeholders: list[str] = []
@@ -626,6 +698,8 @@ def validate_parts_library(root: Path, strict_parametric: bool = False) -> bool:
     if not report_parametric(own, root, strict_parametric):
         all_ok = False
     if not report_view_data([f for f, _ in own], root, strict_parametric):
+        all_ok = False
+    if not report_visibility(visibility_documents(root), root, strict_visibility):
         all_ok = False
     print("ok    parts library: supplier files are checked by their checksums")
     return all_ok
@@ -666,6 +740,12 @@ def main() -> int:
         help="Fail, not warn, on a free sketch, a size typed in as a number, "
         "a joint on a face, an edge or a point, or a document that opens hidden.",
     )
+    parser.add_argument(
+        "--strict-visibility",
+        action="store_true",
+        help="Fail, not warn, on a mounting frame, its axes or planes, or a joint "
+        "saved visible.",
+    )
     args = parser.parse_args()
     root = args.root.resolve() if args.root else repo_root_from_script()
     all_ok = True
@@ -682,7 +762,8 @@ def main() -> int:
     # skipping them let a re-saved model through unnoticed.
     # See docs/mistakes/2026-10-02_own-models-were-not-checked.md.
     if is_parts_library(root):
-        return 0 if validate_parts_library(root, args.strict_parametric) else 1
+        return 0 if validate_parts_library(
+            root, args.strict_parametric, args.strict_visibility) else 1
 
     legacy = legacy_tool_copies(root)
     if legacy:
@@ -739,6 +820,9 @@ def main() -> int:
     if not report_frames(documents, root, args.strict_parametric):
         all_ok = False
     if not report_view_data(documents, root, args.strict_parametric):
+        all_ok = False
+    if documents and not report_visibility(
+            visibility_documents(root), root, args.strict_visibility):
         all_ok = False
     if not documents:
         print("No .FCStd files found (agent-CAD guard not required yet)")

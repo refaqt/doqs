@@ -1,7 +1,8 @@
 # ADR-014 — An imported solid and a mounting frame open visible
 
 - **Date:** 2026-10-07
-- **Status:** Accepted
+- **Status:** Accepted. The part about mounting frames is superseded by
+  [ADR-026](2026-12-09_frames-and-joints-saved-hidden.md): frames are saved hidden.
 
 Write this file in B2 English. Follow `.agents/rules/communication.md`. Keep official names, file paths, and numbers exact.
 

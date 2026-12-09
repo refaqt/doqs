@@ -8,7 +8,8 @@ call into a macro and starts it.
 The result follows the part rules: one Part container on top, labelled with
 the part number; the imported solids inside it; one mounting frame
 (``IF_...``) per place where another part attaches, at the origin until the
-designer places it; everything visible. See docs/agent-cad.md.
+designer places it; the part and its solids visible, the frames hidden. See
+docs/agent-cad.md.
 """
 from __future__ import annotations
 

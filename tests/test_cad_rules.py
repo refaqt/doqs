@@ -458,11 +458,14 @@ class TestVisibilityFor(unittest.TestCase):
                         "Assembly::AssemblyObject", "App::Link"):
             self.assertIs(visibility_for(type_id), True, type_id)
 
-    def test_imported_solids_and_frames_are_shown(self):
-        # A supplier's STEP comes in as Part::Feature objects, and a mounting
-        # frame is what a designer must see to place it. Both opened hidden.
-        for type_id in ("Part::Feature", "Part::LocalCoordinateSystem"):
-            self.assertIs(visibility_for(type_id), True, type_id)
+    def test_imported_solids_are_shown(self):
+        # A supplier's STEP comes in as Part::Feature objects. They opened hidden.
+        self.assertIs(visibility_for("Part::Feature"), True)
+
+    def test_mounting_frames_are_hidden(self):
+        # Shown, a frame covers the parts in every assembly that links the
+        # part (ADR-026).
+        self.assertIs(visibility_for("Part::LocalCoordinateSystem"), False)
 
     def test_the_coordinate_system_is_hidden(self):
         for type_id in ("App::Origin", "App::Line", "App::Plane", "App::Point"):
