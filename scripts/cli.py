@@ -87,6 +87,7 @@ PASSTHROUGH: dict[str, str] = {
     "freecad": "freecad_session.py",
     "use-part": "use_part.py",
     "add-interface": "add_interface.py",
+    "hide-frames": "apply_hidden_frames.py",
     "mirror": "validate_mirror.py",
     "sim": "simulation.py",
 }
@@ -190,6 +191,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     if args.strict_parametric:
         extra["validate_variants.py"] = ["--strict-parametric"]
         extra["validate_cad.py"] = ["--strict-parametric"]
+    if args.strict_visibility:
+        extra.setdefault("validate_cad.py", []).append("--strict-visibility")
     if args.strict_interfaces:
         extra["validate_interfaces.py"] = ["--strict-interfaces"]
     if args.strict_simulation:
@@ -530,6 +533,8 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--strict-lexicon", action="store_true", help="Passed to validate_names.py")
     check.add_argument("--strict-parametric", action="store_true",
                        help="Fail on a parameter with no source, a free sketch or a typed size")
+    check.add_argument("--strict-visibility", action="store_true",
+                       help="Fail when a mounting frame, its axes or planes, or a joint is saved visible")
     check.add_argument("--strict-interfaces", action="store_true",
                        help="Fail when SysML ports, okh.toml entries and FreeCAD frames disagree")
     check.add_argument("--strict-simulation", action="store_true",

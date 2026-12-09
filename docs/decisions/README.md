@@ -28,7 +28,7 @@ follows from it. The guide that explains how to use the result lives in `docs/`.
 | 2026-10-02 | [ADR-011 — An own model in a parts library is our design, and is checked like one](2026-10-02_own-models-are-our-designs.md) | Accepted |
 | 2026-10-06 | [ADR-012 — Every dimension has a reason, and the model links to it](2026-10-06_every-dimension-has-a-source.md) | Accepted |
 | 2026-10-06 | [ADR-013 — Assembly joints attach to named mounting frames](2026-10-06_joints-attach-to-frames.md) | Accepted |
-| 2026-10-07 | [ADR-014 — An imported solid and a mounting frame open visible](2026-10-07_imported-solids-and-frames-visible.md) | Accepted |
+| 2026-10-07 | [ADR-014 — An imported solid and a mounting frame open visible](2026-10-07_imported-solids-and-frames-visible.md) | Accepted; frame part superseded by ADR-026 |
 | 2026-10-07 | [ADR-015 — A port and a mounting frame share one name](2026-10-07_port-and-frame-share-a-name.md) | Accepted |
 | 2026-10-07 | [ADR-016 — Two new script verbs: `add_` and `use_`](2026-10-07_add-and-use-verbs.md) | Accepted |
 | 2026-10-07 | [ADR-017 — A STEP file is imported in the FreeCAD window, never headless](2026-10-07_step-import-in-the-gui.md) | Accepted |
@@ -38,5 +38,6 @@ follows from it. The guide that explains how to use the result lives in `docs/`.
 | 2026-11-10 | [ADR-021 — Our licence files name Refaqt as the copyright owner](2026-11-10_copyright-notice.md) | Accepted |
 | 2026-11-26 | [ADR-022 — Agents read less at the start, and run commands instead of prose](2026-11-26_lean-agent-context.md) | Accepted |
 | 2026-11-30 | [ADR-023 — Parts that are sold only as a set](2026-11-30_parts-sold-as-a-set.md) | Proposed |
+| 2026-12-09 | [ADR-026 — Mounting frames and joints are saved hidden](2026-12-09_frames-and-joints-saved-hidden.md) | Accepted |
 | 2026-11-30 | [ADR-024 — Generic parts from requirements to CAD, and variants by brand](2026-11-30_generic-parts-and-variants.md) | Accepted |
 | 2026-12-01 | [ADR-025 — A simulation is a case that anyone can run again](2026-12-01_simulations-are-rerunnable.md) | Accepted |

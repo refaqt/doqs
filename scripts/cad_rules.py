@@ -326,14 +326,19 @@ FRAME_TYPE = "Part::LocalCoordinateSystem"
 IMPORTED_SOLID_TYPE = "Part::Feature"
 
 #: Objects a person must see when a build creates them: the part, its Body,
-#: the assembly, the links an assembly uses to hold its parts, an imported
-#: solid, and a mounting frame. A headless build writes no view data, so
-#: without this they open hidden.
-SHOWN_TYPES = (PART_TYPE, BODY_TYPE, ASSEMBLY_TYPE, "App::Link", IMPORTED_SOLID_TYPE, FRAME_TYPE)
+#: the assembly, the links an assembly uses to hold its parts, and an imported
+#: solid. A headless build writes no view data, so without this they open
+#: hidden.
+SHOWN_TYPES = (PART_TYPE, BODY_TYPE, ASSEMBLY_TYPE, "App::Link", IMPORTED_SOLID_TYPE)
 
 #: The coordinate system of a Part, a Body or an Assembly: its axes, planes and
 #: point. FreeCAD keeps them hidden, and so does a build.
 ORIGIN_TYPES = ("App::Origin", "App::Line", "App::Plane", "App::Point")
+
+#: Objects a build saves hidden. A mounting frame, with its axes and planes,
+#: covers the parts in every assembly that links the part.
+#: See docs/decisions/2026-12-09_frames-and-joints-saved-hidden.md.
+HIDDEN_TYPES = ORIGIN_TYPES + (FRAME_TYPE,)
 
 
 def visibility_for(type_id: str):
@@ -344,7 +349,7 @@ def visibility_for(type_id: str):
     """
     if type_id in SHOWN_TYPES:
         return True
-    if type_id in ORIGIN_TYPES:
+    if type_id in HIDDEN_TYPES:
         return False
     return None
 
@@ -552,6 +557,174 @@ def write_view_data(fcstd: Path, previous=None) -> int:
         target.writestr(VIEW_DATA, xml)
     tmp.replace(fcstd)
     return len(states)
+
+
+#: An Assembly joint is a Python object made by this module of FreeCAD 1.1
+#: (``JointObject.py``), grounded joints included.
+JOINT_MODULE = "JointObject"
+
+#: The folder of an Assembly that holds its joints.
+JOINT_GROUP_TYPE = "Assembly::JointGroup"
+
+
+def _link_list(obj, name: str) -> list[str]:
+    """The object names in one link-list property of an ObjectData element."""
+    for prop in obj.findall("./Properties/Property"):
+        if prop.get("name") == name:
+            return [link.get("value", "") for link in prop.iter("Link")]
+    return []
+
+
+def frames_and_joints(fcstd: Path) -> list[tuple[str, str, list[str]]]:
+    """``(name, what, parts)`` for every frame and joint, in document order.
+
+    ``what`` is ``"frame"`` or ``"joint"``. ``parts`` are the names that must
+    be hidden for it: a frame and the axes, planes and point it lists in
+    ``OriginFeatures`` (not in ``Group``), or the joint alone. A joint is a
+    Python object of ``JOINT_MODULE``, or any object in a ``JOINT_GROUP_TYPE``.
+    Read from Document.xml, so no FreeCAD is needed. Empty for an unreadable
+    file. See docs/decisions/2026-12-09_frames-and-joints-saved-hidden.md.
+    """
+    data = _object_data(fcstd)
+    if data is None:
+        return []
+    types, objects = data
+    proxies = _object_proxies(fcstd)
+    in_joint_group: set[str] = set()
+    for obj in objects:
+        if types.get(obj.get("name", "")) == JOINT_GROUP_TYPE:
+            in_joint_group.update(_link_list(obj, "Group"))
+    found: list[tuple[str, str, list[str]]] = []
+    for obj in objects:
+        name = obj.get("name", "")
+        if types.get(name) == FRAME_TYPE:
+            found.append((name, "frame", [name, *_link_list(obj, "OriginFeatures")]))
+        elif proxies.get(name, ("", ""))[0] == JOINT_MODULE or name in in_joint_group:
+            found.append((name, "joint", [name]))
+    return found
+
+
+def _view_visibility(view_data: bytes) -> dict[str, bool]:
+    """``{name: visible}`` from view data, for each provider that stores it."""
+    try:
+        root = ET.fromstring(view_data)
+    except ET.ParseError:
+        return {}
+    shown: dict[str, bool] = {}
+    for provider in root.iter("ViewProvider"):
+        for prop in provider.findall("./Properties/Property"):
+            if prop.get("name") == "Visibility":
+                flag = prop.find("Bool")
+                if flag is not None:
+                    shown[provider.get("name", "")] = flag.get("value") == "true"
+                break
+    return shown
+
+
+def shown_in_window(fcstd: Path) -> dict[str, bool]:
+    """``{name: visible}`` as the FreeCAD window shows the saved file.
+
+    The window reads the view data. An object the view data does not cover,
+    or a file without view data, falls back to Document.xml.
+    """
+    shown = dict(saved_visibility(fcstd))
+    view_data = read_view_data(fcstd)
+    if view_data:
+        shown.update(_view_visibility(view_data))
+    return shown
+
+
+def visible_frames_and_joints(fcstd: Path) -> list[str]:
+    """One line per frame or joint that the window shows, in any part.
+
+    A hidden frame whose axes are visible still covers the parts, so it is
+    reported with the number of its items that show.
+    """
+    shown = shown_in_window(fcstd)
+    labels = object_labels(fcstd)
+    lines: list[str] = []
+    for name, what, parts in frames_and_joints(fcstd):
+        visible = [part for part in parts if shown.get(part)]
+        if not visible:
+            continue
+        label = labels.get(name, name)
+        items = len([part for part in visible if part != name])
+        if what == "joint":
+            lines.append(f"joint {label!r} is visible")
+        elif not items:
+            lines.append(f"frame {label!r} is visible")
+        elif name in visible:
+            lines.append(f"frame {label!r} and {items} of its axes, planes and point are visible")
+        else:
+            lines.append(f"frame {label!r} is hidden, but {items} of its axes, planes and "
+                         "point are visible")
+    return lines
+
+
+#: The ``Visibility`` flag inside one element, as FreeCAD writes it.
+_VISIBLE_FLAG = re.compile(r'(<Property name="Visibility"[^>]*>\s*<Bool value=")true(")')
+
+
+def _hide_in_xml(text: str, tag: str, names, start: int = 0) -> tuple[str, int]:
+    """Set ``Visibility`` to false for the named elements. Nothing else changes.
+
+    The text is edited in place, not parsed and written again, so every other
+    byte stays as FreeCAD wrote it. ``start`` skips a leading part of the file:
+    the list of objects in Document.xml repeats each name without properties.
+    """
+    changed = 0
+    for name in names:
+        opening = text.find(f'<{tag} name="{name}"', start)
+        if opening < 0:
+            continue
+        tag_end = text.find(">", opening)
+        if tag_end < 0 or text[tag_end - 1] == "/":
+            # An empty element holds no flag; the next closing tag is another's.
+            continue
+        closing = text.find(f"</{tag}>", opening)
+        if closing < 0:
+            continue
+        element, count = _VISIBLE_FLAG.subn(r"\1false\2", text[opening:closing], count=1)
+        if count:
+            text = text[:opening] + element + text[closing:]
+            changed += count
+    return text, changed
+
+
+def hide_frames_and_joints(fcstd: Path) -> int:
+    """Hide every frame, its axes and planes, and every joint. Returns the count.
+
+    Only the ``Visibility`` flags of those objects change, in Document.xml and
+    in the view data. Every other entry of the zip is copied unchanged. A file
+    with nothing to hide is not written at all, so its digest stays the same.
+    """
+    fcstd = Path(fcstd)
+    names = [part for _, _, parts in frames_and_joints(fcstd) for part in parts]
+    if not names:
+        return 0
+    with zipfile.ZipFile(fcstd) as source:
+        entries = [(item, source.read(item.filename)) for item in source.infolist()]
+    changed = 0
+    replaced: dict[str, bytes] = {}
+    for item, data in entries:
+        if item.filename == "Document.xml":
+            text = data.decode("utf-8")
+            text, count = _hide_in_xml(text, "Object", names, max(text.find("<ObjectData"), 0))
+        elif item.filename == VIEW_DATA:
+            text, count = _hide_in_xml(data.decode("utf-8"), "ViewProvider", names)
+        else:
+            continue
+        if count:
+            replaced[item.filename] = text.encode("utf-8")
+            changed += count
+    if not replaced:
+        return 0
+    tmp = fcstd.with_name(fcstd.name + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as target:
+        for item, data in entries:
+            target.writestr(item, replaced.get(item.filename, data))
+    tmp.replace(fcstd)
+    return changed
 
 
 def bodies_outside_part(objects) -> list[str]:

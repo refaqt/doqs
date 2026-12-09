@@ -330,6 +330,7 @@ python doqs/scripts/validate_cad.py --check-clean
 | Every dimension is linked | A sketch that can still move, or a size typed in as a number. A warning; a failure with `--strict-parametric` |
 | Joints attach to mounting frames | An Assembly joint that uses a face, an edge or a point of a solid. A warning; a failure with `--strict-parametric` |
 | A document opens visible | A `.FCStd` without view data, which the FreeCAD window opens with every object hidden. A warning; a failure with `--strict-parametric` |
+| Frames and joints are saved hidden | A mounting frame, one of its axes, planes or point, or an Assembly joint saved visible. `doqs hide-frames` fixes it. A warning; a failure with `--strict-visibility` |
 | `--check-clean` | An agent session left a `.FCStd` modified on disk |
 
 The guard check applies only once a repository actually contains a `.FCStd` —
@@ -420,13 +421,22 @@ document with a Body at the top is repaired: `body(doc)` moves that Body into th
 Part.
 
 New objects open visible. When a build creates a Part, a Body, an Assembly, a
-link to a part, a solid imported from a STEP file, or a mounting frame, it
-switches that object on, together with the last feature of each new Body. The
-coordinate system of a Part, a Body or an Assembly (the origin axes, planes
-and point) stays hidden. A mounting frame shows its axes and planes, because
-they are the frame. Objects that existed before the build keep the visibility
-you gave them. See
-[ADR-014](decisions/2026-10-07_imported-solids-and-frames-visible.md).
+link to a part, or a solid imported from a STEP file, it switches that object
+on, together with the last feature of each new Body. The coordinate system of
+a Part, a Body or an Assembly (the origin axes, planes and point) stays
+hidden. Objects that existed before the build keep the visibility you gave
+them. See [ADR-014](decisions/2026-10-07_imported-solids-and-frames-visible.md).
+
+Mounting frames and joints are saved hidden: the frame, its axes, planes and
+point, and every Assembly joint. Shown, they cover the parts in every assembly
+that links the part. A build creates them hidden. Joints still attach to a
+hidden frame; to see one while you work, select it and press the space bar,
+and hide it again before you save. `python doqs/doqs.py hide-frames` hides them
+in every saved file without FreeCAD, changes only those `Visibility` flags, and
+updates the fingerprint. Close or reload the documents in FreeCAD first.
+`validate_cad.py` warns about a visible frame or joint, and fails with
+`--strict-visibility`. See
+[ADR-026](decisions/2026-12-09_frames-and-joints-saved-hidden.md).
 
 The FreeCAD window does not read visibility from the document itself. It reads
 it from the view data in the file (`GuiDocument.xml`). A save without the

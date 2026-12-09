@@ -215,7 +215,10 @@ class TestWrap(_TwoLibraries):
         self.assertEqual(len(by_type["Part::Feature"]), 3)
         self.assertEqual(sorted(o["label"] for o in by_type["Part::LocalCoordinateSystem"]),
                          ["IF_carriage", "IF_rail"])
-        self.assertTrue(all(o["visible"] for o in saved["objects"] if o["type"] != "Spreadsheet::Sheet"))
+        # The part and its solids are shown; the frames are saved hidden (ADR-026).
+        self.assertTrue(all(o["visible"] for o in saved["objects"]
+                            if o["type"] not in ("Spreadsheet::Sheet", "Part::LocalCoordinateSystem")))
+        self.assertFalse(any(o["visible"] for o in by_type["Part::LocalCoordinateSystem"]))
         self.assertEqual(sorted(by_type["App::Part"][0]["group"]),
                          sorted(o["name"] for o in saved["objects"] if o["type"] != "App::Part"))
         _, parts = lr.read_rows(self.family(self.private) / "bom" / "parts.csv")

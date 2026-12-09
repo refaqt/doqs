@@ -44,6 +44,12 @@ def main(argv: list[str] | None = None) -> int:
              "parameter with no source, a free sketch, a typed size, or a "
              "joint on a face, an edge or a point",
     )
+    parser.add_argument(
+        "--strict-visibility",
+        action="store_true",
+        help="Passed to validate_cad.py: fail on a mounting frame, its axes "
+             "or planes, or a joint saved visible",
+    )
     args = parser.parse_args(argv)
 
     extra: dict[str, list[str]] = {}
@@ -54,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.strict_parametric:
         extra["validate_variants.py"] = ["--strict-parametric"]
         extra["validate_cad.py"] = ["--strict-parametric"]
+    if args.strict_visibility:
+        extra.setdefault("validate_cad.py", []).append("--strict-visibility")
 
     return report(run_steps(GATES, args.root, extra), "all validators passed")
 

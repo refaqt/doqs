@@ -110,6 +110,7 @@ at it:
 | `doqs add-interface …` | Adds one interface from one request: SysML port def, ports and connection, the `okh.toml` entry, and a mounting frame in each part file | Two parts touch |
 | `doqs mirror …` | Compares the public and the private library file by file; with `--apply`, copies allowed files from private to public | After changing either library |
 | `doqs freecad …` | `status` says if FreeCAD runs, if its MCP server answers, which files are open, and if a headless or an MCP edit is safe now. `start` starts FreeCAD with its MCP server when no FreeCAD runs. `autostart` makes the server start with FreeCAD every time. `save` saves the open documents that have unsaved changes, inside the window | Before an agent edits a FreeCAD model — see [agent-cad.md](agent-cad.md#headless-or-mcp-the-agent-decides) |
+| `doqs hide-frames …` | Hides every mounting frame, its axes and planes, and every joint in the saved `.FCStd` files, without FreeCAD. Changes only those `Visibility` flags and updates the fingerprints. `--check` changes nothing. Close the documents in FreeCAD first | `doqs check` warns about visible frames or joints, or an assembly shows frames |
 | `doqs sim …` | `list` shows every simulation case, the requirement it verifies, and whether its result is current or stale (and which input changed). `run <module>/<case-slug>` runs one case and records `run.json`; `run --stale` runs every case whose inputs changed. `new <module> <case-slug>` starts a case from the templates (`--tool freecad-fem` for a FreeCAD FEM study) and refuses a case that exists | Before you start a study: re-run the case that exists. After you change parameters, a STEP export or a case — see [simulation](architecture/simulation-and-measurement.md#re-run-a-case-do-not-rebuild-it) |
 | `doqs run <script> …` | Runs any script in `doqs/scripts/` by name | Something the commands above do not cover |
 | `doqs list` | Every command, and the scripts each one runs | When you forget |
@@ -118,7 +119,9 @@ at it:
 generated files match what the resolvers produce today, then two advisory checks:
 do SysML ports, `okh.toml` entries and FreeCAD frames agree, and is every simulation
 case re-runnable, current and passing. They warn until you pass `--strict-interfaces`
-or `--strict-simulation`. The simulation check never runs a solver.
+or `--strict-simulation`. The simulation check never runs a solver. In the CAD gate,
+a mounting frame or a joint saved visible is a warning until you pass
+`--strict-visibility`; `doqs hide-frames` fixes it.
 
 When the shared kit has them, `doqs check` also runs two kit checks that only
 warn: is the `docs/mistakes/` index current, and do the shared root files match the
@@ -145,7 +148,7 @@ When `doqs check` fails, this tells you which part of your repository it is abou
 | `validate_links.py` | SysML imports and OKH relative paths. With `--markdown`, markdown links too |
 | `validate_build.py` | Every `builds/**/build.toml`: does each consumed interface have a provider? |
 | `validate_variants.py` | Families, parts libraries and roles: catalogues, models, compositions, length-table coverage, supplier files and their checksums, instance freshness, and whether a role's chosen part still exists, is still sold and still fits. In a parts library also: every shared supplier file has a public licence decision, every own model has its feature list, its parameters and its check list, each value says where it came from, and no file we may not share is tracked by git |
-| `validate_cad.py` | FreeCAD documents: the save guard, fingerprint currency, stale exports, build scripts that run headless, and own models in a parts library |
+| `validate_cad.py` | FreeCAD documents: the save guard, fingerprint currency, stale exports, build scripts that run headless, own models in a parts library, and frames and joints saved hidden |
 | `resolve_params.py --check` | Is `cad/params-table.csv` current? |
 | `resolve_instance.py --check` | Are the resolved instance files current? |
 | `apply_licenses.py --check` | Do the licence files match the current templates? |

@@ -45,6 +45,7 @@ from cad_rules import (
     BODY_TYPE,
     FRAME_PREFIX,
     FRAME_TYPE,
+    JOINT_MODULE,
     OWN_BUILD_SUFFIX,
     PART_TYPE,
     bodies_outside_part,
@@ -215,26 +216,33 @@ def _show(obj):
             _set_visible(item, False)
 
 
-def _show_frame(obj):
-    """Show a mounting frame with its axes and planes.
+def _hide_frame(obj):
+    """Hide a mounting frame with its axes, planes and point.
 
-    A frame is a coordinate system, so its axes and planes are what you see
-    of it. FreeCAD saves them visible when a person adds a frame in the GUI,
-    and a build does the same.
+    Shown, a frame covers the parts in every assembly that links the part.
+    Joints still attach to a hidden frame. A person who needs to see one
+    selects it and presses the space bar.
+    See docs/decisions/2026-12-09_frames-and-joints-saved-hidden.md.
     """
-    _set_visible(obj, True)
+    _set_visible(obj, False)
     for item in getattr(obj, "OriginFeatures", None) or []:
-        _set_visible(item, True)
+        _set_visible(item, False)
+
+
+def _is_joint(obj):
+    """True for an Assembly joint, grounded joints included."""
+    proxy = getattr(obj, "Proxy", None)
+    return proxy is not None and type(proxy).__module__ == JOINT_MODULE
 
 
 def show_new_objects(doc, before):
-    """Show what a build created and a person must see; hide origins.
+    """Show what a build created and a person must see; hide the rest.
 
-    Parts, bodies, assemblies, links, imported solids and mounting frames are
-    shown. The coordinate system of a container stays hidden; the axes of a
-    frame are shown, because they are the frame. ``before`` holds the object
-    names that existed before the build. Only new objects change, so an
-    object the person hid on purpose stays hidden.
+    Parts, bodies, assemblies, links and imported solids are shown. The
+    coordinate system of a container, a mounting frame with its axes and
+    planes, and a joint are hidden. ``before`` holds the object names that
+    existed before the build. Only new objects change, so an object the
+    person showed or hid on purpose keeps that.
     """
     frame_axes = set()
     for obj in doc.Objects:
@@ -247,9 +255,12 @@ def show_new_objects(doc, before):
         if obj.Name in before:
             continue
         if obj.TypeId == FRAME_TYPE:
-            _show_frame(obj)
+            _hide_frame(obj)
             continue
         if obj.Name in frame_axes:
+            continue
+        if _is_joint(obj):
+            _set_visible(obj, False)
             continue
         flag = visibility_for(obj.TypeId)
         if flag is not None:
@@ -319,7 +330,7 @@ def frame(doc, label, x=None, y=None, z=None, angle=None, axis=(0, 0, 1), contai
         obj = doc.addObject(FRAME_TYPE, "Frame")
         obj.Label = label
         container.addObject(obj)
-        _show_frame(obj)
+        _hide_frame(obj)
     for name, expr in (("x", x), ("y", y), ("z", z)):
         if expr is not None:
             obj.setExpression(f"Placement.Base.{name}", expr)
