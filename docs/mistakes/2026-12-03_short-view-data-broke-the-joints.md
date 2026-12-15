@@ -51,5 +51,7 @@ window with an assembly that has joints and screws, and recompute it.
 
 ## Related
 
+- **Happened again:** [old files kept view data without a Camera](2026-12-15_view-data-without-camera.md).
+  The fix above changed new files only.
 - [Models built without the FreeCAD window opened hidden](2026-10-20_headless-builds-opened-hidden.md)
 - `docs/agent-cad.md`, the section on view data

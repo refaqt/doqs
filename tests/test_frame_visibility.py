@@ -19,12 +19,20 @@ if str(_SCRIPTS) not in sys.path:
 
 import apply_hidden_frames as hide_frames  # noqa: E402
 from cad_rules import (  # noqa: E402
+    CAMERA_ELEMENT,
+    NO_CAMERA,
+    add_camera,
     frames_and_joints,
     hide_frames_and_joints,
     shown_in_window,
+    view_data_fault,
     visible_frames_and_joints,
 )
-from validate_cad import report_visibility, visibility_documents  # noqa: E402
+from validate_cad import (  # noqa: E402
+    report_view_data_faults,
+    report_visibility,
+    visibility_documents,
+)
 
 _FEATURES = ("X_Axis", "Y_Axis", "Z_Axis", "XY_Plane", "XZ_Plane", "YZ_Plane", "Origin")
 _FEATURE_TYPES = ("App::Line",) * 3 + ("App::Plane",) * 3 + ("App::Point",)
@@ -117,6 +125,27 @@ def _assembly(path: Path, joint_visible=False, grounded_visible=False, group_mem
         ("Other", "App::FeaturePython", "Other joint", group_member_visible, ""),
     ]
     _fcstd(path, objects, {name: visible for name, _, _, visible, _ in objects})
+
+
+def _set_view_data(path: Path, change) -> None:
+    """Replace the view data of ``path`` with ``change(old text)``; keep the rest."""
+    with zipfile.ZipFile(path) as source:
+        entries = [(item, source.read(item.filename)) for item in source.infolist()]
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as target:
+        for item, data in entries:
+            if item.filename == "GuiDocument.xml":
+                data = change(data.decode("utf-8")).encode("utf-8")
+            target.writestr(item, data)
+
+
+def _drop_camera(path: Path) -> None:
+    """Remove the Camera element, the way an older doqs wrote the view data."""
+    _set_view_data(path, lambda text: text.replace('    <Camera settings=""/>\n', ""))
+
+
+def _entries(path: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(path) as archive:
+        return {name: archive.read(name) for name in archive.namelist()}
 
 
 class _Tmp(unittest.TestCase):
@@ -288,6 +317,105 @@ class TestCheck(_Tmp):
         ok, out = self._report(strict=True)
         self.assertTrue(ok)
         self.assertIn("ok    frames and joints", out)
+
+
+class TestCamera(_Tmp):
+    """The window stops reading view data that has no Camera element."""
+
+    def setUp(self):
+        super().setUp()
+        self.part = self.cad / "parts" / "base" / "base.FCStd"
+        _part(self.part, axes_visible=False)
+
+    def test_view_data_with_a_camera_has_no_fault(self):
+        self.assertIsNone(view_data_fault(self.part))
+
+    def test_a_missing_camera_is_a_fault(self):
+        _drop_camera(self.part)
+        self.assertEqual(view_data_fault(self.part), NO_CAMERA)
+
+    def test_a_file_without_view_data_is_left_to_the_other_check(self):
+        bare = self.cad / "parts" / "bare" / "bare.FCStd"
+        _part(bare, with_view=False)
+        self.assertIsNone(view_data_fault(bare))
+
+    def test_broken_xml_is_a_fault(self):
+        _set_view_data(self.part, lambda text: text.replace("</Document>", ""))
+        self.assertIn("not valid XML", view_data_fault(self.part))
+
+    def test_add_camera_inserts_only_the_element(self):
+        _drop_camera(self.part)
+        before = _entries(self.part)
+        self.assertTrue(add_camera(self.part))
+        after = _entries(self.part)
+        old = before["GuiDocument.xml"].decode("utf-8")
+        end = old.rfind("</Document>")
+        expected = old[:end] + CAMERA_ELEMENT + old[end:]
+        self.assertEqual(after["GuiDocument.xml"].decode("utf-8"), expected)
+        self.assertEqual({k: v for k, v in after.items() if k != "GuiDocument.xml"},
+                         {k: v for k, v in before.items() if k != "GuiDocument.xml"})
+        self.assertIsNone(view_data_fault(self.part))
+
+    def test_add_camera_leaves_a_good_file_alone(self):
+        before = self.part.read_bytes()
+        self.assertFalse(add_camera(self.part))
+        self.assertEqual(self.part.read_bytes(), before)
+
+    def _report(self, strict):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            ok = report_view_data_faults(visibility_documents(self.root), self.root, strict)
+        return ok, out.getvalue()
+
+    def test_the_check_warns_by_default_and_fails_when_strict(self):
+        _drop_camera(self.part)
+        ok, out = self._report(strict=False)
+        self.assertTrue(ok)
+        self.assertIn("WARN  view data: FreeCAD stops reading it in 1 documents", out)
+        self.assertIn(f"modules/stage/cad/parts/base/base.FCStd: {NO_CAMERA}", out)
+        ok, out = self._report(strict=True)
+        self.assertFalse(ok)
+        self.assertIn("FAIL  view data", out)
+        self.assertIn("hide-frames", out)
+
+    def test_the_check_passes_after_the_fix(self):
+        _drop_camera(self.part)
+        add_camera(self.part)
+        ok, out = self._report(strict=True)
+        self.assertTrue(ok)
+        self.assertIn("ok    view data", out)
+
+    def _main(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = hide_frames.main(["--root", str(self.root), *args])
+        return code, out.getvalue()
+
+    def test_the_command_finds_and_adds_a_missing_camera(self):
+        _drop_camera(self.part)
+        fingerprint = self.part.with_name("base.fingerprint.json")
+        fingerprint.write_text(json.dumps(
+            {"schema": 1, "objects": {}, "sources": {
+                "base.FCStd": hashlib.sha256(self.part.read_bytes()).hexdigest()}},
+            indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        before = self.part.read_bytes()
+        code, out = self._main("--check")
+        self.assertEqual(code, 1)
+        self.assertIn(NO_CAMERA, out)
+        self.assertEqual(self.part.read_bytes(), before)
+        code, out = self._main()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Camera added to the view data; fingerprint updated", out)
+        self.assertIsNone(view_data_fault(self.part))
+        recorded = json.loads(fingerprint.read_text(encoding="utf-8"))["sources"]["base.FCStd"]
+        self.assertEqual(recorded, hashlib.sha256(self.part.read_bytes()).hexdigest())
+        self.assertEqual(self._main("--check")[0], 0)
+
+    def test_the_command_does_not_touch_broken_xml(self):
+        _set_view_data(self.part, lambda text: text.replace("</Document>", ""))
+        before = self.part.read_bytes()
+        code, out = self._main()
+        self.assertEqual(code, 1)
+        self.assertIn("Open it in FreeCAD and save it there", out)
+        self.assertEqual(self.part.read_bytes(), before)
 
 
 class TestLibrary(_Tmp):

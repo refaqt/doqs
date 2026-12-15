@@ -719,12 +719,64 @@ def hide_frames_and_joints(fcstd: Path) -> int:
             changed += count
     if not replaced:
         return 0
+    _write_entries(fcstd, entries, replaced)
+    return changed
+
+
+def _write_entries(fcstd: Path, entries, replaced: dict[str, bytes]) -> None:
+    """Write the zip again, with ``replaced`` entries changed and the rest as they were."""
     tmp = fcstd.with_name(fcstd.name + ".tmp")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as target:
         for item, data in entries:
             target.writestr(item, replaced.get(item.filename, data))
     tmp.replace(fcstd)
-    return changed
+
+
+#: The window reads the view providers, then this element. Without it, the
+#: window stops reading the view data and prints "Reading failed from embedded
+#: file: GuiDocument.xml" for the file. An empty ``settings`` keeps the camera
+#: the window has. See docs/mistakes/2026-12-15_view-data-without-camera.md.
+CAMERA_ELEMENT = '<Camera settings=""/>'
+
+#: Said when the Camera element is missing; ``add_camera`` repairs this one.
+NO_CAMERA = "the view data has no Camera element"
+
+
+def view_data_fault(fcstd: Path) -> str | None:
+    """Why the FreeCAD window cannot read this file's view data whole, or ``None``.
+
+    A file with no view data is not a fault here: ``has_view_data`` covers it.
+    Only the layout FreeCAD writes (``SchemaVersion="1"`` with
+    ``ViewProviderData``) is checked, because that is the one it reads.
+    """
+    data = read_view_data(fcstd)
+    if data is None:
+        return None
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError as err:
+        return f"the view data is not valid XML: {err}"
+    if root.find("ViewProviderData") is not None and root.find("Camera") is None:
+        return NO_CAMERA
+    return None
+
+
+def add_camera(fcstd: Path) -> bool:
+    """Add the missing Camera element to the view data. True when the file changed.
+
+    The element goes just before the closing ``</Document>``. Every other byte
+    of the view data, and every other entry of the zip, stays as it was.
+    """
+    fcstd = Path(fcstd)
+    if view_data_fault(fcstd) != NO_CAMERA:
+        return False
+    with zipfile.ZipFile(fcstd) as source:
+        entries = [(item, source.read(item.filename)) for item in source.infolist()]
+    text = dict((item.filename, data) for item, data in entries)[VIEW_DATA].decode("utf-8")
+    end = text.rfind("</Document>")
+    text = text[:end] + CAMERA_ELEMENT + text[end:]
+    _write_entries(fcstd, entries, {VIEW_DATA: text.encode("utf-8")})
+    return True
 
 
 def group_members(objects, start: str) -> set[str]:

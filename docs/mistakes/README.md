@@ -24,5 +24,6 @@ The table below is generated. Update it with `python doqs.py mistakes`.
 | 2026-11-30 | [A decision was merged, but the docs that people follow did not change](2026-11-30_decision-without-living-docs.md) | A decision record that changes how people work lands in the same change as the guide, the templates, the scripts and the agent routes it changes. … |
 | 2026-12-03 | [Short view data broke every joint in an assembly](2026-12-03_short-view-data-broke-the-joints.md) | When a tool writes a part of a `.FCStd` that FreeCAD normally writes, start from what FreeCAD wrote and change only what you must. Test it in a … |
 | 2026-12-15 | [The checks missed frames outside the Part and redundant joints](2026-12-15_checks-missed-frames-outside-the-part.md) | **Prove an assembly the way a person opens it: alone, in a fresh session, and with FreeCAD's own list of redundant joints.** A check in a session … |
+| 2026-12-15 | [Old files kept view data without a Camera, and no check saw it](2026-12-15_view-data-without-camera.md) | When you fix how a tool writes a file, add a check that finds the files written the old way, and repair them in the same change. A fix for new files … |
 
 <!-- mistakes-index:end -->

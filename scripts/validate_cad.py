@@ -82,6 +82,15 @@ Three gates, in order of how much damage they prevent:
     load it. Always a failure: the joint is broken. See
     docs/mistakes/2026-12-15_checks-missed-frames-outside-the-part.md.
 
+13. **The window reads the view data whole.** The FreeCAD window reads the
+    view providers in ``GuiDocument.xml``, then its ``Camera`` element. When
+    that element is missing, or the file is not valid XML, the window stops
+    reading and prints "Reading failed from embedded file: GuiDocument.xml"
+    once for every such file an assembly loads. ``doqs hide-frames`` adds a
+    missing ``Camera``. A warning, and a failure with ``--strict-visibility``.
+    The same documents as check 11. See
+    docs/mistakes/2026-12-15_view-data-without-camera.md.
+
 Run from the machine repository root:
 
     python doqs/scripts/validate_cad.py
@@ -113,6 +122,7 @@ from cad_rules import (
     frames as read_frames,
     has_view_data,
     saved_visibility,
+    view_data_fault,
     visible_frames_and_joints,
     hook_is_registered,
     is_lfs_pointer,
@@ -610,6 +620,31 @@ def report_visibility(documents: list[Path], root: Path, strict: bool) -> bool:
     return not strict
 
 
+def view_data_fault_findings(documents: list[Path], root: Path) -> list[str]:
+    """One line per document whose view data the window cannot read whole."""
+    findings = []
+    for fcstd in documents:
+        fault = view_data_fault(fcstd)
+        if fault:
+            findings.append(f"{fcstd.relative_to(root).as_posix()}: {fault}")
+    return findings
+
+
+def report_view_data_faults(documents: list[Path], root: Path, strict: bool) -> bool:
+    """Print the view data the window stops reading. False only when strict and any exist."""
+    findings = view_data_fault_findings(documents, root)
+    if not findings:
+        print(f"ok    view data: FreeCAD reads it whole in {len(documents)} documents")
+        return True
+    print(f"{'FAIL' if strict else 'WARN'}  view data: FreeCAD stops reading it in "
+          f"{len(findings)} documents and prints \"Reading failed from embedded file: "
+          "GuiDocument.xml\" for each. Close the documents in FreeCAD, then run: "
+          "python doqs/doqs.py hide-frames")
+    for line in findings:
+        print(f"      {line}")
+    return not strict
+
+
 #: Tools that used to be copied into a module's `cad/`, and where they live now.
 LEGACY_TOOL_COPIES = {
     "fingerprint.py": "doqs/scripts/cad_fingerprint.py",
@@ -785,7 +820,10 @@ def validate_parts_library(root: Path, strict_parametric: bool = False,
         all_ok = False
     if not report_view_data([f for f, _ in own], root, strict_parametric):
         all_ok = False
-    if not report_visibility(visibility_documents(root), root, strict_visibility):
+    library = visibility_documents(root)
+    if not report_visibility(library, root, strict_visibility):
+        all_ok = False
+    if not report_view_data_faults(library, root, strict_visibility):
         all_ok = False
     print("ok    parts library: supplier files are checked by their checksums")
     return all_ok
@@ -830,7 +868,7 @@ def main() -> int:
         "--strict-visibility",
         action="store_true",
         help="Fail, not warn, on a mounting frame, its axes or planes, or a joint "
-        "saved visible.",
+        "saved visible, or on view data that FreeCAD stops reading.",
     )
     args = parser.parse_args()
     root = args.root.resolve() if args.root else repo_root_from_script()
@@ -909,9 +947,12 @@ def main() -> int:
         all_ok = False
     if not report_view_data(documents, root, args.strict_parametric):
         all_ok = False
-    if documents and not report_visibility(
-            visibility_documents(root), root, args.strict_visibility):
-        all_ok = False
+    if documents:
+        shown = visibility_documents(root)
+        if not report_visibility(shown, root, args.strict_visibility):
+            all_ok = False
+        if not report_view_data_faults(shown, root, args.strict_visibility):
+            all_ok = False
     if not documents:
         print("No .FCStd files found (agent-CAD guard not required yet)")
 
