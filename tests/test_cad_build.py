@@ -690,6 +690,18 @@ class TestFrameHelper(unittest.TestCase):
         frames = [o for o in doc.Objects if o.TypeId == "Part::LocalCoordinateSystem"]
         self.assertEqual(len(frames), 1)
 
+    def test_an_old_frame_on_top_is_moved_into_the_part(self):
+        doc = _TreeDocument()
+        container = cad_build.part(doc)
+        old = doc.addObject("Part::LocalCoordinateSystem", "Frame")
+        old.Label = "IF_preload_bolt_end"
+        with self.assertRaisesRegex(RuntimeError, "frame not inside the Part container: Frame"):
+            cad_build.check_part_container(doc)
+        again = cad_build.frame(doc, "IF_preload_bolt_end", x="Params.a")
+        self.assertIs(again, old)
+        self.assertEqual(container.Group, [old])
+        cad_build.check_part_container(doc)  # does not raise
+
     def test_an_angle_sets_the_axis_and_drives_the_angle(self):
         doc = _TreeDocument()
         fake = types.SimpleNamespace(

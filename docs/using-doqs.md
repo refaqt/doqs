@@ -88,11 +88,11 @@ at it:
 
 | Command | What it does | When |
 | --- | --- | --- |
-| `doqs check` | Every gate, plus "are the generated files current?" | Before every commit and in CI |
+| `doqs check` | Every gate, plus "are the generated files current?". With `--solve`, it also opens every assembly in FreeCAD: every joint resolves, it solves, and no joint is redundant | Before every commit and in CI. `--solve` where FreeCAD is installed |
 | `doqs generate` | Writes every generated file, in the right order | After changing parameters, a BOM, an instance, or adding a content folder |
 | `doqs setup` | Installs the root launchers and agent configuration | Rarely: `setup-tooling.sh` already does it |
 | `doqs doctor` | Says if `.agents/` and `doqs/` are filled, which commit each holds, and whether it is ahead of its pin. Names the command to run when a folder is empty | At the start of a session, and when a command fails with a missing file |
-| `doqs pre-pr` | Saves the documents you changed in the open FreeCAD and rebuilds them headless, then runs `generate` and `check`, then prints `git status --short`. Stops at the first step that fails | Before every pull request — see [section 5](#5-before-a-pull-request) |
+| `doqs pre-pr` | Lists the documents you changed in the open FreeCAD, saves them after a yes (`--yes`), and rebuilds them headless. Then runs `generate` and `check`, opens each assembly in FreeCAD when a window answers, and prints `git status --short`. Stops at the first step that fails | Before every pull request — see [section 5](#5-before-a-pull-request) |
 | `doqs log new <slug>` | Starts `docs/log/YYYY-MM-DD_<slug>.md` with the four report headings and adds a row to the log index. Never overwrites a file | After a working session worth recording |
 | `doqs mistakes` | Rebuilds the index table in `docs/mistakes/README.md`. `--check` only says whether it is stale | After adding a mistake entry |
 | `doqs context` | Prints how many bytes an agent reads at session start. `--budget N` fails above `N` | When you change `CLAUDE.md`, `AGENTS.md` or the rules they load |
@@ -148,7 +148,8 @@ When `doqs check` fails, this tells you which part of your repository it is abou
 | `validate_links.py` | SysML imports and OKH relative paths. With `--markdown`, markdown links too |
 | `validate_build.py` | Every `builds/**/build.toml`: does each consumed interface have a provider? |
 | `validate_variants.py` | Families, parts libraries and roles: catalogues, models, compositions, length-table coverage, supplier files and their checksums, instance freshness, and whether a role's chosen part still exists, is still sold and still fits. In a parts library also: every shared supplier file has a public licence decision, every own model has its feature list, its parameters and its check list, each value says where it came from, and no file we may not share is tracked by git |
-| `validate_cad.py` | FreeCAD documents: the save guard, fingerprint currency, stale exports, build scripts that run headless, own models in a parts library, and frames and joints saved hidden |
+| `validate_cad.py` | FreeCAD documents: the save guard, fingerprint currency, stale exports, build scripts that run headless, own models in a parts library, Bodies and frames inside the Part, joints that reach their frame through the link, and frames and joints saved hidden |
+| `validate_assembly.py` | Only with `--solve`. Opens each assembly in a fresh FreeCAD session: every joint reference resolves and the solve returns 0. When a FreeCAD window answers, it also fails on joints the window marks as redundant or conflicting; without one, it warns about joints that close a loop |
 | `resolve_params.py --check` | Is `cad/params-table.csv` current? |
 | `resolve_instance.py --check` | Are the resolved instance files current? |
 | `apply_licenses.py --check` | Do the licence files match the current templates? |
@@ -162,19 +163,24 @@ and `validate_cad.py --check-clean` to catch a `.FCStd` an agent left modified.
 ## 5. Before a pull request
 
 ```bash
-bash doqs.sh pre-pr        # save FreeCAD work, rebuild, generate, check, git status
+bash doqs.sh pre-pr        # save FreeCAD work, rebuild, generate, check, solve, git status
 git diff                   # read what generate wrote, then commit it
 ```
 
-`pre-pr` runs four steps and stops at the first one that fails:
+`pre-pr` runs five steps and stops at the first one that fails:
 
-1. If a FreeCAD window answers, it saves the documents in this repository that have
-   unsaved changes, inside that window. Then it rebuilds each one headless, so its
-   fingerprint matches the saved file. Git only sees what is on disk. See
-   [agent-cad.md](agent-cad.md#working-with-a-file-open).
+1. If a FreeCAD window answers, it lists the documents in this repository that have
+   unsaved changes, and asks before it saves them inside that window (`--yes` saves
+   without asking). It never saves a document that FreeCAD loaded only partly through a
+   link, or a document in a parts library or a submodule: FreeCAD can mark those as
+   changed only because an assembly loaded them. Then it rebuilds each saved document
+   headless, so its fingerprint matches the saved file. Git only sees what is on disk.
+   See [agent-cad.md](agent-cad.md#working-with-a-file-open).
 2. `doqs generate` writes the generated files.
 3. `doqs check` proves everything is consistent.
-4. `git status --short` shows what changed.
+4. If a FreeCAD window answers, it opens each assembly in a fresh FreeCAD session and
+   asks the window for redundant joints, like `doqs check --solve`. Nothing is saved.
+5. `git status --short` shows what changed.
 
 `generate` writes files. Always read the diff before committing it.
 

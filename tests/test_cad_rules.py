@@ -21,6 +21,7 @@ from cad_rules import (  # noqa: E402
     FINGERPRINT_SCHEMA,
     FingerprintError,
     bodies_outside_part,
+    frames_outside_part,
     compare_fingerprints,
     document_tree,
     file_digest,
@@ -343,6 +344,29 @@ class TestPartContainer(unittest.TestCase):
         errors = validate_part_container(fcstd, self._tmp / "m")
         self.assertEqual(len(errors), 1)
         self.assertIn("'Body' is not inside a Part container", errors[0])
+
+    def test_a_frame_on_top_is_reported(self):
+        # The fault of refaqt/aqtuator#268: two new frames at the document
+        # root, next to the Part, so no joint through base#Part found them.
+        objects = [*BODY_IN_PART, ("Frame020", "Part::LocalCoordinateSystem", [])]
+        self.assertEqual(frames_outside_part(objects), ["Frame020"])
+        self.assertEqual(bodies_outside_part(objects), [])
+
+    def test_a_frame_inside_a_part_or_its_body_passes(self):
+        objects = [
+            ("Part", "App::Part", ["Body", "Frame"]),
+            ("Frame", "Part::LocalCoordinateSystem", []),
+            ("Body", "PartDesign::Body", ["Frame001"]),
+            ("Frame001", "Part::LocalCoordinateSystem", []),
+        ]
+        self.assertEqual(frames_outside_part(objects), [])
+
+    def test_validator_reports_a_frame_on_top_in_a_part_file(self):
+        fcstd = self._tmp / "m" / "base" / "cad" / "parts" / "base.FCStd"
+        _write_fcstd(fcstd, [*BODY_IN_PART, ("Frame020", "Part::LocalCoordinateSystem", [])])
+        errors = validate_part_container(fcstd, self._tmp / "m")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("frame 'Frame020' (Frame020) is not inside the Part container", errors[0])
 
     def test_validator_skips_the_assemblies_folder(self):
         fcstd = self._tmp / "m" / "rail" / "cad" / "assemblies" / "rail.FCStd"

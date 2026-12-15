@@ -296,9 +296,16 @@ across platforms, and without that tolerance every rebuild would emit a diff.
    agent saves only documents that already have a file in the repository. A new
    document with no file name needs a name, so the agent asks you. You may still
    save yourself at any time.
+
+   It never saves a document that FreeCAD loaded only partly, through a link,
+   or a document in a parts library or a submodule. FreeCAD can mark those as
+   changed only because an assembly loaded them, and they belong to another
+   repository. `doqs pre-pr` first lists what it would save and asks; an agent
+   asks you, then runs `doqs pre-pr --yes`.
 5. Before committing, rebuild headless so the fingerprint matches the saved file.
    `bash doqs.sh pre-pr` does steps 4 and 5 for you, then runs `generate` and
-   `check`. By hand:
+   `check`, and opens each assembly in FreeCAD (see
+   [Prove an assembly in a fresh session](#prove-an-assembly-in-a-fresh-session)). By hand:
 
 ```powershell
 FreeCADCmd cad/build_model.py
@@ -324,7 +331,8 @@ python doqs/scripts/validate_cad.py --check-clean
 | Fingerprint present and current | Geometry changed without a rebuild |
 | `saved: true` | A fingerprint taken from an unsaved GUI document |
 | Recorded digests match | A hand-edited `.FCStd` or a stale `.step`/`.stl` |
-| Part on top | A part whose Body is not inside a Part container |
+| Part on top | A part whose Body, or whose mounting frame, is not inside a Part container |
+| A joint reaches its frame | An assembly joint whose frame is not inside the object the link holds (usually the Part, `base#Part`). Always a failure |
 | Build script runs headless | A build script that ends with `if __name__ == "__main__":`, so FreeCADCmd 1.1 builds nothing |
 | Own models in a parts library | A model under `cad/own/` with no build script, no parameters, no current fingerprint, or a Body on top; a tracked `.FCBak` or `__pycache__/` |
 | Every dimension is linked | A sketch that can still move, or a size typed in as a number. A warning; a failure with `--strict-parametric` |
@@ -336,6 +344,10 @@ python doqs/scripts/validate_cad.py --check-clean
 The guard check applies only once a repository actually contains a `.FCStd` —
 a machine repo with no CAD has nothing to guard. `validate_cad.py` runs as part
 of `doqs check`.
+
+`validate_cad.py` reads the saved files. It cannot see what FreeCAD does with
+them. `doqs check --solve` (`validate_assembly.py`) opens each assembly in
+FreeCAD; see [Prove an assembly in a fresh session](#prove-an-assembly-in-a-fresh-session).
 
 ## Writing a build script
 
@@ -456,9 +468,10 @@ a committed file without view data. See the mistake notes on
 [hidden objects](mistakes/2026-10-20_headless-builds-opened-hidden.md) and on
 [broken joints](mistakes/2026-12-03_short-view-data-broke-the-joints.md).
 
-The rule is checked twice. `run()` stops and undoes the build when a Body is left
-outside a Part, so the mistake never reaches your screen or the file.
-`validate_cad.py` fails a committed part file with a Body at the top. Assembly
+The rule is checked twice. `run()` stops and undoes the build when a Body or a
+mounting frame is left outside a Part, so the mistake never reaches your screen
+or the file. `validate_cad.py` fails a committed part file with a Body or a
+frame at the top. Assembly
 files are not checked: a file under `cad/assemblies/`, or a file that holds an
 Assembly, keeps its master sketches in a Body inside a plain group (see
 [ADR-002](decisions/2026-06-24_freecad-master-sketches-body.md)). The reasons
@@ -596,8 +609,18 @@ def build(doc, params):
 ```
 
 `frame()` creates a coordinate system (`Part::LocalCoordinateSystem`) inside the
-Part container, shows it with its axes, and reuses it on a rerun. The label
-must start with `IF_`. A supplier part gets its frames in its library wrapper
+Part container, hides it with its axes, and reuses it on a rerun. A frame with
+that label at the top of the document is moved into the Part. The label
+must start with `IF_`.
+
+**A frame is inside the Part, or the assembly cannot find it.** An assembly
+links a part through its Part (`base#Part`), and FreeCAD looks up a joint's
+frame inside that Part only. FreeCAD also loads a linked part only partly, the
+Part and what it needs, so a frame outside the Part is not even loaded. A
+session where the part is fully open still finds it, so a check there proves
+nothing. Never add a frame with `doc.addObject(...)` alone: use `frame()`, or
+`part.addObject(...)`, then check `frame.getParentGeoFeatureGroup().Name ==
+"Part"`. A supplier part gets its frames in its library wrapper
 around the supplier geometry, placed from catalogue values.
 
 A bought part that fills a role (a guide, an encoder, a motor) is never joined straight into the
@@ -638,7 +661,40 @@ module.
 
 `validate_cad.py` reads the joints from the saved file and names each one that
 uses a face, an edge or a point. It warns by default and fails with
-`--strict-parametric`.
+`--strict-parametric`. It always fails a joint whose frame is not inside the
+object the link holds: "joint X points at Frame020, which is not inside Part".
+
+**One body that moves gets exactly one motion joint.** For a carriage on
+several guide blocks: one Slider (on the reference rail), and the other blocks
+only Fixed to the carriage. A second Slider on the same carriage closes a loop
+through the carriage and the rails. FreeCAD then marks the joints as
+redundant and conflicting, and `solve()` still returns 0, so a solve that
+returns 0 is not proof of a clean assembly.
+
+### Prove an assembly in a fresh session
+
+`doqs check --solve` runs `validate_assembly.py`. `doqs pre-pr` runs it when a
+FreeCAD window answers. It needs FreeCADCmd. For each assembly:
+
+1. A new FreeCADCmd process opens only the assembly file, so FreeCAD loads
+   each linked part partly, like it does in your window. Every joint
+   reference must resolve (`UtilsAssembly.getObject(ref)` is not `None`) and
+   `solve()` must return 0.
+2. When a FreeCAD window answers, the check asks it for the joints its solver
+   marks as redundant or conflicting: it puts the assembly in edit mode,
+   solves, and runs Assembly, Select Redundant Constraints and Select
+   Conflicting Constraints. Any joint they select fails the check. FreeCAD
+   26.3 offers this list only through those two commands. `--window start`
+   starts a window for the job when none answers.
+3. Without a window, it warns about each joint that closes a loop in the
+   joint graph instead (Fixed, Revolute, Cylindrical, Slider and Ball joints,
+   and grounded parts). A loop is not always wrong, so this only warns.
+
+The solve is undone (`solve(True)`, then `undoSolve()`), so no part moves, and
+nothing is saved. Documents the check opened are closed again. In your window,
+the active document and the selection come back as they were. An assembly
+whose linked files are Git LFS placeholders is skipped with a warning. See
+[the mistake note](mistakes/2026-12-15_checks-missed-frames-outside-the-part.md).
 
 ## A note on topological naming
 

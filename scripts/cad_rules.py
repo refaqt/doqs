@@ -727,30 +727,60 @@ def hide_frames_and_joints(fcstd: Path) -> int:
     return changed
 
 
-def bodies_outside_part(objects) -> list[str]:
-    """Bodies that no Part container holds, in document order.
+def group_members(objects, start: str) -> set[str]:
+    """Every object that ``start`` holds, through nested groups.
 
-    ``objects`` is a list of ``(name, type_id, children)``, where ``children``
-    are the names in that object's ``Group`` property. The walk goes down from
-    every Part through nested groups, so a Body in a Group inside a Part counts
-    as held. An assembly document returns nothing.
+    ``objects`` is a list of ``(name, type_id, children)``, like
+    ``document_tree`` returns. ``start`` itself is not in the result, unless
+    a group holds it again.
     """
-    objects = list(objects)
-    if any(type_id == ASSEMBLY_TYPE for _, type_id, _ in objects):
-        return []
     children = {name: list(kids) for name, _, kids in objects}
     held: set[str] = set()
-    stack = [name for name, type_id, _ in objects if type_id == PART_TYPE]
+    stack = [start]
     while stack:
         name = stack.pop()
         for child in children.get(name, []):
             if child not in held:
                 held.add(child)
                 stack.append(child)
+    return held
+
+
+def outside_part(objects, types=(BODY_TYPE, FRAME_TYPE)) -> list[str]:
+    """Objects of ``types`` that no Part container holds, in document order.
+
+    ``objects`` is a list of ``(name, type_id, children)``, where ``children``
+    are the names in that object's ``Group`` property. The walk goes down from
+    every Part through nested groups, so a Body in a Group inside a Part counts
+    as held. An assembly document returns nothing.
+
+    A mounting frame outside the Part is as wrong as a Body there. An
+    assembly links the part through its Part (``base#Part``), so a joint
+    cannot find the frame. FreeCAD also loads a linked document only partly,
+    and a frame outside the Part is then not loaded at all. See
+    docs/mistakes/2026-12-15_checks-missed-frames-outside-the-part.md.
+    """
+    objects = list(objects)
+    if any(type_id == ASSEMBLY_TYPE for _, type_id, _ in objects):
+        return []
+    held: set[str] = set()
+    for name, type_id, _ in objects:
+        if type_id == PART_TYPE:
+            held |= group_members(objects, name)
     return [
         name for name, type_id, _ in objects
-        if type_id == BODY_TYPE and name not in held
+        if type_id in types and name not in held
     ]
+
+
+def bodies_outside_part(objects) -> list[str]:
+    """Bodies that no Part container holds, in document order."""
+    return outside_part(objects, (BODY_TYPE,))
+
+
+def frames_outside_part(objects) -> list[str]:
+    """Mounting frames that no Part container holds, in document order."""
+    return outside_part(objects, (FRAME_TYPE,))
 
 
 def document_tree(fcstd: Path) -> list[tuple[str, str, list[str]]]:
@@ -836,6 +866,28 @@ def link_targets(fcstd: Path) -> dict[str, str]:
             for link in prop.iter("XLink"):
                 if link.get("file"):
                     found[obj.get("name", "")] = link.get("file", "")
+    return found
+
+
+def link_objects(fcstd: Path) -> dict[str, tuple[str, str]]:
+    """``{link name: (file, object name)}`` for every App::Link to another file.
+
+    Like ``link_targets``, plus the object the link points at in that file:
+    ``Part`` for a link saved as ``base#Part``. The object name is empty when
+    the link holds the whole document. Empty for an unreadable file.
+    """
+    data = _object_data(fcstd)
+    if data is None:
+        return {}
+    _, objects = data
+    found: dict[str, tuple[str, str]] = {}
+    for obj in objects:
+        for prop in obj.findall("./Properties/Property"):
+            if prop.get("name") != "LinkedObject":
+                continue
+            for link in prop.iter("XLink"):
+                if link.get("file"):
+                    found[obj.get("name", "")] = (link.get("file", ""), link.get("name", ""))
     return found
 
 
@@ -978,3 +1030,43 @@ def joints_on_topology(references) -> list[str]:
         if not any(o.startswith(f"joint {label!r} {ref} ") for o in out):
             out.append(line)
     return out
+
+
+#: Joints that hold two parts together. A loop of them over-constrains the
+#: assembly. Distance, Parallel, Perpendicular and Angle joints, and the
+#: couplings (RackPinion, Screw, Gears, Belt), often close a loop on purpose,
+#: so the loop search leaves them out.
+KINEMATIC_JOINTS = ("Fixed", "Revolute", "Cylindrical", "Slider", "Ball")
+
+#: The node that every grounded part is joined to in the loop search.
+GROUND = "<ground>"
+
+
+def joints_closing_loops(edges) -> list[str]:
+    """The joints that close a loop in the joint graph, in the given order.
+
+    ``edges`` is a list of ``(joint label, part a, part b)``. A grounded part
+    is an edge to ``GROUND``. Union-find: a joint whose two parts are joined
+    already, through other joints, closes a loop. One body that moves needs
+    exactly one motion joint, so on a carriage with four guide blocks the
+    second, third and fourth Slider each close a loop. A loop is not always
+    wrong (a four-bar linkage is one), so a caller warns, never fails. Which
+    joint of a loop is named depends on the order of ``edges``.
+    """
+    parent: dict[str, str] = {}
+
+    def find(node: str) -> str:
+        parent.setdefault(node, node)
+        while parent[node] != node:
+            parent[node] = parent[parent[node]]
+            node = parent[node]
+        return node
+
+    closing: list[str] = []
+    for label, a, b in edges:
+        root_a, root_b = find(a), find(b)
+        if root_a == root_b:
+            closing.append(label)
+        else:
+            parent[root_a] = root_b
+    return closing

@@ -29,9 +29,10 @@ Three gates, in order of how much damage they prevent:
    bump makes it stamp a new schema number on an old payload. This is a FAIL
    rather than a warning because a stale copy still runs.
 
-5. **A Part on top.** In a part document every `PartDesign::Body` must sit
-   inside an `App::Part` container, so an Assembly can insert and place the
-   part as one object. Documents under `cad/assemblies/`, and documents that
+5. **A Part on top.** In a part document every `PartDesign::Body` and every
+   mounting frame (`Part::LocalCoordinateSystem`) must sit inside an
+   `App::Part` container, so an Assembly can insert and place the part as one
+   object, and its joints can find the frames. Documents under `cad/assemblies/`, and documents that
    hold an Assembly, are exempt: their master sketches live in a Body inside a
    plain Group (docs/decisions/2026-06-24_freecad-master-sketches-body.md).
 
@@ -74,6 +75,13 @@ Three gates, in order of how much damage they prevent:
     bytes must not change. See
     docs/decisions/2026-12-09_frames-and-joints-saved-hidden.md.
 
+12. **A joint reaches its frame through the link.** An assembly links a part
+    through one object, usually its Part (``base#Part``). A joint reference
+    must start with an object that this linked object holds. A frame at the
+    top of the part document is not found, and a fresh window does not even
+    load it. Always a failure: the joint is broken. See
+    docs/mistakes/2026-12-15_checks-missed-frames-outside-the-part.md.
+
 Run from the machine repository root:
 
     python doqs/scripts/validate_cad.py
@@ -95,6 +103,9 @@ from cad_rules import (
     OWN_BUILD_SUFFIX,
     FingerprintError,
     bodies_outside_part,
+    frames_outside_part,
+    group_members,
+    link_objects,
     cad_documents,
     document_tree,
     file_digest,
@@ -183,16 +194,25 @@ def validate_hook_registration(root: Path) -> list[str]:
 
 
 def validate_part_container(fcstd: Path, root: Path) -> list[str]:
-    """Every Body in a part document must sit inside a Part container."""
+    """Every Body and every mounting frame in a part document sits inside a Part."""
     rel = fcstd.relative_to(root)
     if is_assembly_path(rel):
         return []
-    return [
+    tree = document_tree(fcstd)
+    labels = object_labels(fcstd) if tree else {}
+    errors = [
         f"{rel}: Body {name!r} is not inside a Part container. The top object of "
         "a part must be a Part: add one with the Create part command (Std_Part) "
         "and drag the Body into it, or rebuild with body(doc) from cad_build."
-        for name in bodies_outside_part(document_tree(fcstd))
+        for name in bodies_outside_part(tree)
     ]
+    errors += [
+        f"{rel}: frame {name!r} ({labels.get(name, name)}) is not inside the Part container. "
+        "An assembly links the part through its Part, so no joint can find this frame. "
+        "Drag it into the Part, or rebuild with frame(doc, ...) from cad_build."
+        for name in frames_outside_part(tree)
+    ]
+    return errors
 
 
 def validate_document(fcstd: Path, root: Path, build_script: Path | None = None) -> list[str]:
@@ -421,6 +441,72 @@ def frame_findings(documents: list[Path], root: Path) -> list[str]:
                                 f"attach it to a mounting frame ({FRAME_PREFIX}...) instead")
                 seen.add((joint, ref))
     return findings
+
+
+def unreachable_joint_findings(documents: list[Path], root: Path) -> list[str]:
+    """Joints that point at an object outside the object their link holds.
+
+    An assembly links a part through one object, usually its Part
+    (``base#Part``). FreeCAD looks up a joint reference like
+    ``Frame020.XY_Plane022.`` inside that object only. An object elsewhere in
+    the file is not found, and in a fresh window it is not even loaded,
+    because FreeCAD loads a linked document only partly. So the first name
+    of the reference must be in the linked object's ``Group``, through
+    nested groups. Read from the saved files, so no FreeCAD is needed.
+    See docs/mistakes/2026-12-15_checks-missed-frames-outside-the-part.md.
+    """
+    findings: list[str] = []
+    trees: dict[Path, list] = {}
+    for fcstd in documents:
+        rel = fcstd.relative_to(root).as_posix()
+        links = link_objects(fcstd)
+        if not links:
+            continue
+        seen: set[tuple[str, str]] = set()
+        for joint, ref, link, sub in joint_targets(fcstd):
+            if (joint, ref) in seen or link not in links or not sub:
+                continue
+            file_text, holder = links[link]
+            if not holder:
+                continue
+            target = (fcstd.parent / file_text)
+            try:
+                target = target.resolve()
+            except OSError:
+                pass
+            if not target.is_file():
+                continue  # frame_findings reports the missing file
+            if target not in trees:
+                trees[target] = document_tree(target)
+            tree = trees[target]
+            if not tree:
+                continue  # an LFS placeholder or an unreadable file
+            first = sub.split(".", 1)[0]
+            names = {name for name, _, _ in tree}
+            if holder not in names or first not in names:
+                continue  # frame_findings reports an object that does not exist
+            if first in group_members(tree, holder):
+                continue
+            label = object_labels(target).get(first, first)
+            findings.append(
+                f"{rel}: joint {joint!r} {ref} points at {first} ({label}), which is not "
+                f"inside {holder} of {target.name}. The link holds only {holder}, so "
+                f"FreeCAD cannot find {first}: move it into {holder}")
+            seen.add((joint, ref))
+    return findings
+
+
+def report_unreachable_joints(documents: list[Path], root: Path) -> bool:
+    """Print the joints whose frame the link cannot reach. False when any exist."""
+    findings = unreachable_joint_findings(documents, root)
+    if not findings:
+        return True
+    print(f"FAIL  joints: {len(findings)} point at an object that their linked part does not "
+          "hold, so FreeCAD cannot find it; see "
+          "doqs/docs/agent-cad.md#joints-attach-to-mounting-frames")
+    for line in findings:
+        print(f"      {line}")
+    return False
 
 
 def report_frames(documents: list[Path], root: Path, strict: bool) -> bool:
@@ -818,6 +904,8 @@ def main() -> int:
     if not report_joints(documents, root, args.strict_parametric):
         all_ok = False
     if not report_frames(documents, root, args.strict_parametric):
+        all_ok = False
+    if not report_unreachable_joints(documents, root):
         all_ok = False
     if not report_view_data(documents, root, args.strict_parametric):
         all_ok = False

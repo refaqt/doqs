@@ -308,18 +308,47 @@ class TestPrePr(_TempRoot):
 
     def test_it_runs_the_steps_in_order(self):
         calls: list[str] = []
-        with mock.patch.object(cli, "save_and_rebuild", lambda root: calls.append("freecad") or 0), \
+        with mock.patch.object(cli, "save_and_rebuild", lambda root, yes: calls.append("freecad") or 0), \
                 mock.patch.object(cli, "cmd_generate", lambda a: calls.append("generate") or 0), \
                 mock.patch.object(cli, "cmd_check", lambda a: calls.append("check") or 0), \
+                mock.patch.object(cli, "solve_assemblies", lambda root: calls.append("solve") or 0), \
                 mock.patch.object(cli.subprocess, "run") as run:
             code, out = self.run_main()
         self.assertEqual(code, 0, out)
-        self.assertEqual(calls, ["freecad", "generate", "check"])
+        self.assertEqual(calls, ["freecad", "generate", "check", "solve"])
         self.assertEqual(run.call_args.args[0], ["git", "status", "--short"])
+
+    def test_a_broken_assembly_stops_the_run(self):
+        with mock.patch.object(cli, "save_and_rebuild", lambda root, yes: 0), \
+                mock.patch.object(cli, "cmd_generate", lambda a: 0), \
+                mock.patch.object(cli, "cmd_check", lambda a: 0), \
+                mock.patch.object(cli, "solve_assemblies", lambda root: 1):
+            code, out = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("STOP  an assembly is broken", out)
+
+    def test_yes_reaches_the_save_step(self):
+        seen: list[bool] = []
+        with mock.patch.object(cli, "save_and_rebuild", lambda root, yes: seen.append(yes) or 1):
+            self.run_main("--yes")
+        self.assertEqual(seen, [True])
+
+    def test_the_solve_step_runs_only_when_a_window_answers(self):
+        import freecad_rules
+        with mock.patch.object(freecad_rules, "rpc_available", return_value=False), \
+                mock.patch.object(cli, "run_steps") as steps, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(cli.solve_assemblies(self.root), 0)
+        steps.assert_not_called()
+        self.assertIn("doqs check --solve", out.getvalue())
+        with mock.patch.object(freecad_rules, "rpc_available", return_value=True), \
+                mock.patch.object(cli, "run_steps", return_value=["validate_assembly.py"]) as steps:
+            self.assertEqual(cli.solve_assemblies(self.root), 1)
+        self.assertEqual(steps.call_args.args[0], cli.SOLVE)
 
     def test_it_stops_at_the_first_failure(self):
         calls: list[str] = []
-        with mock.patch.object(cli, "save_and_rebuild", lambda root: 0), \
+        with mock.patch.object(cli, "save_and_rebuild", lambda root, yes: 0), \
                 mock.patch.object(cli, "cmd_generate", lambda a: calls.append("generate") or 1), \
                 mock.patch.object(cli, "cmd_check", lambda a: calls.append("check") or 0):
             code, out = self.run_main()
@@ -331,22 +360,67 @@ class TestPrePr(_TempRoot):
 class TestSaveAndRebuild(_TempRoot):
     """The FreeCAD part of pre-pr, with a fake window and a fake FreeCADCmd."""
 
-    def patches(self, rpc: bool, gui: bool, saved: list[str], binary: str | None = None):
+    def patches(self, rpc: bool, gui: bool, saved: list[str], binary: str | None = None,
+                left: dict[str, list[str]] | None = None):
+        """A fake window with ``saved`` changed and ``left`` documents it leaves alone.
+
+        It records each call to ``save_documents`` in ``self.calls``.
+        """
         import freecad_rules
         import freecad_session
-        result = {"saved": saved, "unchanged": [], "unnamed": [], "outside": [], "failed": [], "missing": []}
+        self.calls: list[dict] = []
+
+        def save_documents(name=None, root=None, url=None, timeout=None, *, only=None, dry_run=False):
+            self.calls.append({"only": only, "dry_run": dry_run})
+            result = {"saved": [], "would_save": [], "unchanged": [], "unnamed": [], "outside": [],
+                      "partial": [], "protected": [], "failed": [], "missing": [], **(left or {})}
+            if dry_run:
+                result["would_save"] = list(saved)
+            else:
+                result["saved"] = [p for p in saved if only is None or p in only]
+            return result
+
         return (mock.patch.object(freecad_rules, "rpc_available", return_value=rpc),
                 mock.patch.object(freecad_session, "gui_running", return_value=gui),
-                mock.patch.object(freecad_session, "save_documents", return_value=result),
+                mock.patch.object(freecad_session, "save_documents", side_effect=save_documents),
                 mock.patch.object(freecad_rules, "find_freecad", return_value=binary))
 
-    def call(self, *patches) -> tuple[int, str]:
+    def call(self, *patches, yes: bool = True, tty: bool = False, answer: str = "") -> tuple[int, str]:
         out = io.StringIO()
         with contextlib.ExitStack() as stack, contextlib.redirect_stdout(out):
             for patch in patches:
                 stack.enter_context(patch)
-            code = cli.save_and_rebuild(self.root)
+            stack.enter_context(mock.patch.object(cli.sys.stdin, "isatty", return_value=tty))
+            stack.enter_context(mock.patch("builtins.input", return_value=answer))
+            code = cli.save_and_rebuild(self.root, yes=yes)
         return code, out.getvalue()
+
+    def test_it_lists_and_stops_without_a_yes(self):
+        fcstd = str(self.root / "cad" / "rail.FCStd")
+        code, out = self.call(*self.patches(rpc=True, gui=True, saved=[fcstd]), yes=False)
+        self.assertEqual(code, 1)
+        self.assertIn(f"would save {fcstd}", out)
+        self.assertIn("STOP  nothing was saved", out)
+        self.assertEqual(self.calls, [{"only": None, "dry_run": True}])
+
+    def test_the_person_at_the_terminal_can_say_yes(self):
+        fcstd = str(self.root / "cad" / "rail.FCStd")
+        code, out = self.call(*self.patches(rpc=True, gui=True, saved=[fcstd]),
+                              yes=False, tty=True, answer="y")
+        self.assertIn(f"saved      {fcstd}", out)
+        self.assertEqual(self.calls[1], {"only": [fcstd], "dry_run": False})
+
+    def test_linked_and_library_documents_are_listed_and_left_alone(self):
+        # The side issue of refaqt/aqtuator#268: FreeCAD marked a part and
+        # four library documents as changed only because the assembly loaded
+        # them, and pre-pr saved all of them.
+        left = {"partial": [str(self.root / "cad" / "carriage-top.FCStd")],
+                "protected": [str(self.root / "modules" / "stoq" / "rail.FCStd")]}
+        code, out = self.call(*self.patches(rpc=True, gui=True, saved=[], left=left), yes=False)
+        self.assertEqual(code, 0, out)
+        self.assertIn("carriage-top.FCStd: FreeCAD loaded it only partly", out)
+        self.assertIn("rail.FCStd: in a parts library or a submodule", out)
+        self.assertEqual(len(self.calls), 1)
 
     def fake_freecadcmd(self, says: str) -> str:
         script = _write(self._tmp / "freecadcmd", f"#!/bin/sh\necho '{says}'\n")

@@ -72,6 +72,13 @@ ADVISORY: tuple[Step, ...] = (
     ("validate_simulation.py", ()),
 )
 
+#: Opens every assembly in FreeCAD. It needs FreeCADCmd, so `doqs check` runs
+#: it only with `--solve`, and `doqs pre-pr` runs it when a FreeCAD window
+#: answers. See validate_assembly.py.
+SOLVE: tuple[Step, ...] = (
+    ("validate_assembly.py", ()),
+)
+
 #: Commands that pass every remaining argument straight to one script.
 PASSTHROUGH: dict[str, str] = {
     "syson": "syson.py",
@@ -199,6 +206,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         extra["validate_simulation.py"] = ["--strict-simulation"]
 
     steps = GATES + STALENESS + ADVISORY
+    if args.solve:
+        steps += SOLVE
     if args.only:
         wanted = args.only if args.only.endswith(".py") else f"{args.only}.py"
         matched = tuple(
@@ -288,31 +297,66 @@ def cmd_pre_pr(args: argparse.Namespace) -> int:
     root = repo_root(args.root)
     root_args = ["--root", str(args.root)] if args.root else []
 
-    print("=== 1/4 save the open FreeCAD documents and rebuild them headless ===")
-    if save_and_rebuild(root) != 0:
+    print("=== 1/5 save the open FreeCAD documents and rebuild them headless ===")
+    if save_and_rebuild(root, yes=args.yes) != 0:
         print("\nSTOP  the FreeCAD step failed. Fix it, then run 'doqs pre-pr' again.")
         return 1
-    print("\n=== 2/4 doqs generate ===")
+    print("\n=== 2/5 doqs generate ===")
     if cmd_generate(build_parser().parse_args(["generate", *root_args])) != 0:
         print("\nSTOP  'doqs generate' failed. Fix the error above, then run 'doqs pre-pr' again.")
         return 1
-    print("\n=== 3/4 doqs check ===")
+    print("\n=== 3/5 doqs check ===")
     if cmd_check(build_parser().parse_args(["check", *root_args])) != 0:
         print("\nSTOP  'doqs check' failed. Fix the error above, then run 'doqs pre-pr' again.")
         return 1
-    print("\n=== 4/4 git status --short ===")
+    print("\n=== 4/5 open each assembly in FreeCAD ===")
+    if solve_assemblies(root) != 0:
+        print("\nSTOP  an assembly is broken. Fix the error above, then run 'doqs pre-pr' again.")
+        return 1
+    print("\n=== 5/5 git status --short ===")
     subprocess.run(["git", "status", "--short"], cwd=root)
     print("\nok    ready for a pull request. Read 'git diff' before you commit.")
     return 0
 
 
-def save_and_rebuild(root: Path) -> int:
+def solve_assemblies(root: Path) -> int:
+    """Run validate_assembly.py when a FreeCAD window answers; skip it otherwise.
+
+    A person who works in the window gets the full proof: a fresh session per
+    assembly, and the window's own list of redundant joints. Without a window
+    `doqs check --solve` runs the same check on request.
+    """
+    import freecad_rules
+
+    if not freecad_rules.rpc_available():
+        print("skip  no FreeCAD window answers. Run 'doqs check --solve' to open the "
+              "assemblies headless.")
+        return 0
+    return 1 if run_steps(SOLVE, root) else 0
+
+
+def _confirm(question: str) -> bool:
+    """Ask the person at the terminal. False when nobody can answer."""
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in {"y", "yes"}
+    except EOFError:
+        return False
+
+
+def save_and_rebuild(root: Path, yes: bool = False) -> int:
     """Save the documents the open FreeCAD changed, then rebuild each one headless.
 
     Git only sees what is on disk, so an unsaved change never reaches a pull
     request. A save in the window changes the file, so its fingerprint no
     longer matches; the headless rebuild writes both again. This is the
     routine in docs/agent-cad.md, "Working with a file open".
+
+    It first lists what it would save, and saves only after a yes: at the
+    terminal, or ``--yes``. A document FreeCAD loaded partly through a link,
+    and a document in a parts library or a submodule, is never saved: FreeCAD
+    marks those as changed when an assembly loads them.
     """
     import freecad_rules
     import freecad_session
@@ -324,7 +368,20 @@ def save_and_rebuild(root: Path) -> int:
             return 1
         print("skip  no FreeCAD window runs, so there is nothing to save")
         return 0
-    result = freecad_session.save_documents(root=root)
+    plan = freecad_session.save_documents(root=root, dry_run=True)
+    if plan is None:
+        print("FAIL  FreeCAD did not say what it would save. Save in FreeCAD yourself.")
+        return 1
+    if not freecad_session.print_saved(plan):
+        return 1
+    candidates = plan.get("would_save", [])
+    if not candidates:
+        return 0
+    if not (yes or _confirm(f"Save these {len(candidates)} documents?")):
+        print("STOP  nothing was saved. Ask the person whether these changes are theirs to keep.")
+        print("      Then save them in FreeCAD, or run 'doqs pre-pr --yes'.")
+        return 1
+    result = freecad_session.save_documents(root=root, only=candidates)
     if result is None:
         print("FAIL  FreeCAD did not say what it saved. Save in FreeCAD yourself.")
         return 1
@@ -477,7 +534,7 @@ def cmd_list() -> int:
         ("generate", "Write every generated file, in the right order"),
         ("setup", "Install the root launchers and agent config"),
         ("doctor", "Are the tooling folders filled? Says what to run if not"),
-        ("pre-pr", "Save FreeCAD work, rebuild, generate, check, git status"),
+        ("pre-pr", "Save FreeCAD work, rebuild, generate, check, solve assemblies, git status"),
         ("log new <slug>", "Start a log entry in docs/log/ and add it to the index"),
         ("mistakes", "Rebuild the index of docs/mistakes/ (--check: only compare)"),
         ("context", "How many bytes an agent reads at session start"),
@@ -505,6 +562,8 @@ def cmd_list() -> int:
     print("\n'check' runs, in order:")
     for name, fixed in GATES + STALENESS + ADVISORY:
         print(f"  {name} {' '.join(fixed)}".rstrip())
+    for name, fixed in SOLVE:
+        print(f"  {name} {' '.join(fixed)}  (only with --solve)".rstrip())
     for name, fixed, _needs, _fix in KIT_ADVISORY:
         print(f"  {KIT_SCRIPTS.as_posix()}/{name} {' '.join(fixed)}  (warns only; skipped if missing)")
 
@@ -539,6 +598,9 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Fail when SysML ports, okh.toml entries and FreeCAD frames disagree")
     check.add_argument("--strict-simulation", action="store_true",
                        help="Fail when a simulation case is stale, never run or failing")
+    check.add_argument("--solve", action="store_true",
+                       help="Also open every assembly in FreeCAD: joints resolve, it solves, "
+                            "no redundant joints")
 
     generate = subs.add_parser("generate", help="Write every generated file")
     generate.add_argument("--root", type=Path, default=None, help="Machine repo root")
@@ -551,6 +613,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     pre_pr = subs.add_parser("pre-pr", help="Save, rebuild, generate and check before a pull request")
     pre_pr.add_argument("--root", type=Path, default=None, help="Machine repo root")
+    pre_pr.add_argument("--yes", action="store_true",
+                        help="Save the changed FreeCAD documents it lists without asking")
 
     log = subs.add_parser("log", help="Work with docs/log/")
     log_subs = log.add_subparsers(dest="log_command", required=True)

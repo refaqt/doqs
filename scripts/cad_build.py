@@ -49,6 +49,7 @@ from cad_rules import (
     OWN_BUILD_SUFFIX,
     PART_TYPE,
     bodies_outside_part,
+    frames_outside_part,
     is_assembly_path,
     read_view_data,
     visibility_for,
@@ -314,7 +315,8 @@ def frame(doc, label, x=None, y=None, z=None, angle=None, axis=(0, 0, 1), contai
     ``x``, ``y``, ``z`` and ``angle`` are expressions over the parameter sheet,
     like ``"Params.rail_l / 2"``, so the frame moves with the feature it
     belongs to. ``axis`` is the direction the frame turns around. A rerun
-    reuses the frame and sets its expressions again.
+    reuses the frame and sets its expressions again. A frame with this label
+    that no Part holds is moved into the container.
     See docs/decisions/2026-10-06_joints-attach-to-frames.md.
     """
     if not label.startswith(FRAME_PREFIX):
@@ -326,6 +328,10 @@ def frame(doc, label, x=None, y=None, z=None, angle=None, axis=(0, 0, 1), contai
     found = [o for o in doc.getObjectsByLabel(label) if o.TypeId == FRAME_TYPE]
     if found:
         obj = found[0]
+        # An old frame at the top of the document is moved into the Part.
+        # Outside it, an assembly that links the Part cannot find the frame.
+        if obj.Name in frames_outside_part(tree(doc)):
+            container.addObject(obj)
     else:
         obj = doc.addObject(FRAME_TYPE, "Frame")
         obj.Label = label
@@ -373,7 +379,7 @@ def _angle_in_degrees(obj, expr):
 
 
 def check_part_container(doc):
-    """Raise when a Body sits outside a Part container in a part document."""
+    """Raise when a Body or a frame sits outside a Part container in a part document."""
     if is_assembly_path(Path(doc.FileName or "")):
         return
     loose = bodies_outside_part(tree(doc))
@@ -382,6 +388,13 @@ def check_part_container(doc):
             f"Body not inside a Part container: {', '.join(loose)}. "
             "The top object of a part must be a Part. Get the Body with "
             "body(doc) from cad_build, which puts it inside part(doc)."
+        )
+    loose = frames_outside_part(tree(doc))
+    if loose:
+        raise RuntimeError(
+            f"Mounting frame not inside the Part container: {', '.join(loose)}. "
+            "An assembly cannot find it there. Make it with frame(doc, ...) "
+            "from cad_build, which puts it inside part(doc)."
         )
 
 
