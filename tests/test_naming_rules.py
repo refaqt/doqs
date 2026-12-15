@@ -124,6 +124,27 @@ class TestToolingSubmodules(unittest.TestCase):
     def test_path_outside_root_is_not_tooling(self):
         self.assertFalse(is_under_tooling_submodule(Path("/elsewhere/okh.toml"), self.ROOT))
 
+    def test_agent_worktrees_are_skipped(self):
+        """Claude Code keeps a checkout per session in `.claude/worktrees/`."""
+        self.assertTrue(
+            is_under_tooling_submodule(
+                self.ROOT / ".claude" / "worktrees" / "w" / "modules" / "x-axis" / "okh.toml",
+                self.ROOT,
+            )
+        )
+
+    def test_other_claude_folders_and_worktree_names_are_kept(self):
+        self.assertFalse(
+            is_under_tooling_submodule(self.ROOT / ".claude" / "settings.json", self.ROOT))
+        self.assertFalse(
+            is_under_tooling_submodule(self.ROOT / "worktrees" / "okh.toml", self.ROOT))
+
+    def test_a_gate_run_inside_a_worktree_sees_its_own_files(self):
+        """Run from inside a worktree, the root is the worktree itself."""
+        worktree = self.ROOT / ".claude" / "worktrees" / "w"
+        self.assertFalse(
+            is_under_tooling_submodule(worktree / "modules" / "x-axis" / "okh.toml", worktree))
+
 
 class TestAgentKitNotValidated(unittest.TestCase):
     """Validators walk the machine root, so they must step over `.agents/`.
@@ -161,6 +182,49 @@ class TestAgentKitNotValidated(unittest.TestCase):
                 result = self._run(script)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertNotIn(".agents", result.stdout)
+
+
+class TestAgentWorktreesNotValidated(TestAgentKitNotValidated):
+    """A checkout with agent worktrees holds a second copy of every module.
+
+    The copies sit on other branches. A gate that reads them reports files
+    this checkout does not own, and a tool that writes would change them.
+    """
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "machine"
+        shutil.copytree(_FIXTURE, self.root)
+        copy = self.root / ".claude" / "worktrees" / "busy-session"
+        shutil.copytree(_FIXTURE, copy)
+        # A broken copy: each gate would fail if it read it.
+        (copy / "okh.toml").write_text('name = "broken copy"\n', encoding="utf-8")
+        (copy / "example.sysml").write_text(
+            "import '../nowhere/missing.sysml'::Missing::*;\n", encoding="utf-8"
+        )
+
+    def test_validators_skip_the_kit(self):
+        for script in (
+            "validate_okh.py",
+            "validate_names.py",
+            "validate_links.py",
+            "validate_variants.py",
+        ):
+            with self.subTest(script=script):
+                result = self._run(script)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertNotIn("worktrees", result.stdout)
+
+    def test_cad_documents_skip_the_worktrees(self):
+        from cad_rules import cad_documents
+
+        own = self.root / "modules" / "x" / "cad" / "parts" / "p.FCStd"
+        copy = self.root / ".claude" / "worktrees" / "busy-session" / own.relative_to(self.root)
+        for path in (own, copy):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not a real document")
+        self.assertEqual(cad_documents(self.root), [own])
 
 
 class TestOrphanModuleWarning(unittest.TestCase):

@@ -84,6 +84,13 @@ Machine repos mount this tools repo at `doqs/` and [refaqt-agents](https://githu
 
 Every gate that walks the machine root skips both folder names, at any depth. The check is `is_under_tooling_submodule()` in [`scripts/naming_rules.py`](../../scripts/naming_rules.py); the licence and CAD gates use the same name list. Neither submodule holds machine content, so a sample `okh.toml`, `catalog.toml`, or `.sysml` file inside them must never fail a machine gate. Add a new tooling submodule to `TOOLING_SUBMODULE_NAMES` in that file, not to a single script.
 
+The same check skips the folders where an agent tool keeps other checkouts of the repository:
+Claude Code makes a git worktree per session in `.claude/worktrees/`. Those files are copies on
+other branches. A gate that read them reported another branch's files, and `doqs hide-frames`
+would have changed another session's work. The folder list is `AGENT_WORKTREE_DIRS` in the same
+file. A gate run from inside a worktree still checks that worktree, because its root is the
+worktree itself.
+
 How to add the submodules to a repository, and what each helper writes, is in
 [using-doqs.md](../using-doqs.md#2-add-doqs-to-a-repository). Two rules matter at the architecture
 level: only the tooling submodules (`doqs`, `.agents`) carry `branch = main`, and extracted
