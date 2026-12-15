@@ -253,19 +253,37 @@ def repo_root_from_script() -> Path:
 #: both. See docs/architecture/git.md (Tooling submodules).
 TOOLING_SUBMODULE_NAMES = frozenset({"doqs", ".agents"})
 
+#: Folders where an agent tool keeps other checkouts of the same repository.
+#: Claude Code makes one git worktree per session in `.claude/worktrees/`.
+#: Those files are copies on other branches, not this checkout's content: a
+#: gate that reads them reports another branch's files, and a tool that writes
+#: files changes another session's work. See
+#: docs/mistakes/2026-12-15_checks-walked-agent-worktrees.md.
+AGENT_WORKTREE_DIRS = ((".claude", "worktrees"),)
+
+
+def is_in_agent_worktree(parts: tuple[str, ...]) -> bool:
+    """True if the relative path ``parts`` go through an agent worktree folder."""
+    for folder in AGENT_WORKTREE_DIRS:
+        size = len(folder)
+        if any(parts[i:i + size] == folder for i in range(len(parts) - size + 1)):
+            return True
+    return False
+
 
 def is_under_tooling_submodule(path: Path, root: Path) -> bool:
-    """True if path is inside a tooling submodule (`doqs/` or `.agents/`).
+    """True if path is not this checkout's own content, so a gate skips it.
 
-    The name is matched at any depth, because an extracted module under
-    `modules/` mounts the same two submodules for itself. Paths outside root
-    are not under one.
+    That is a tooling submodule (`doqs/` or `.agents/`), or an agent worktree
+    folder (`.claude/worktrees/`). The names are matched at any depth, because
+    an extracted module under `modules/` mounts the same two submodules for
+    itself. Paths outside root are not under one.
     """
     try:
         parts = path.relative_to(root).parts
     except ValueError:
         return False
-    return any(part in TOOLING_SUBMODULE_NAMES for part in parts)
+    return any(part in TOOLING_SUBMODULE_NAMES for part in parts) or is_in_agent_worktree(parts)
 
 
 CATALOG_NAME = "catalog.toml"
