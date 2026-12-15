@@ -339,6 +339,7 @@ python doqs/scripts/validate_cad.py --check-clean
 | Joints attach to mounting frames | An Assembly joint that uses a face, an edge or a point of a solid. A warning; a failure with `--strict-parametric` |
 | A document opens visible | A `.FCStd` without view data, which the FreeCAD window opens with every object hidden. A warning; a failure with `--strict-parametric` |
 | Frames and joints are saved hidden | A mounting frame, one of its axes, planes or point, or an Assembly joint saved visible. `doqs hide-frames` fixes it. A warning; a failure with `--strict-visibility` |
+| The window reads the view data whole | View data (`GuiDocument.xml`) with no `Camera` element, or not valid XML. The window stops reading it and prints "Reading failed from embedded file: GuiDocument.xml". `doqs hide-frames` adds a missing `Camera`. A warning; a failure with `--strict-visibility` |
 | `--check-clean` | An agent session left a `.FCStd` modified on disk |
 
 The guard check applies only once a repository actually contains a `.FCStd` —

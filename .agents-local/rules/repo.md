@@ -20,5 +20,8 @@ explained in [docs/using-doqs.md](../../docs/using-doqs.md).
   `python -m unittest discover -s tests -p "test_*.py"` and
   `python scripts/validate_licenses.py --root .`. Validators take `--root`, pointing at a machine
   repository or a fixture in `tests/fixtures/`.
+- **A fix to how a tool writes a file comes with a check for the old files.** Find the files
+  written the old way and repair them in the same change
+  ([mistake](../../docs/mistakes/2026-12-15_view-data-without-camera.md)).
 - `tests/test_export_variant.py` has one test that fails on a machine where FreeCAD is installed.
   It expects no FreeCAD binary.
