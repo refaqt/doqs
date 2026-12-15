@@ -44,3 +44,4 @@ Write entries in B2 English. Follow `.agents/rules/communication.md`.
 | 2026-12-01 | [An interface value now comes from a parameter name](2026-12-01_interface-attributes-from-parameters.md) | software, cad | 0 |
 | 2026-12-01 | [An exported STEP file holds each part once](2026-12-01_export-each-part-once.md) | software, cad | 0 |
 | 2026-12-09 | [Mounting frames and joints are saved hidden, and a check says so](2026-12-09_frames-and-joints-hidden.md) | software, cad | 0 |
+| 2026-12-15 | [SolidCraft rebuilt the two carriage parts exactly](2026-12-15_solidcraft-carriage-test.md) | cad | 3 |
