@@ -1,11 +1,15 @@
 """Tests for how an agent finds and starts the FreeCAD MCP connection."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -193,6 +197,58 @@ class TestSave(unittest.TestCase):
         self.assertIn(repr(os.path.normcase(str(root.resolve()))), code)
         # A document without a file name needs a name from the person.
         self.assertIn('out["unnamed"]', code)
+
+    def test_the_window_code_leaves_linked_and_library_documents_alone(self):
+        # The side issue of refaqt/aqtuator#268. The code that the window
+        # runs is run here against fake documents.
+        root = Path(tempfile.mkdtemp(prefix="doqs-save-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        (root / ".gitmodules").write_text('[submodule "stoq"]\n\tpath = modules/stoq\n')
+        paths = {name: str(root / rel) for name, rel in {
+            "base": "cad/parts/base/base.FCStd",
+            "carriage_top": "cad/parts/carriage-top/carriage-top.FCStd",
+            "rail": "modules/stoq/rail/rail.FCStd",
+            "kit": "doqs/tests/kit.FCStd",
+            "elsewhere": "../elsewhere.FCStd",
+            "clean": "cad/parts/clean/clean.FCStd"}.items()}
+        partial = {"carriage_top"}
+        modified = set(paths) - {"clean"}
+        saved: list[str] = []
+
+        class Doc:
+            def __init__(self, name):
+                self.FileName, self.Partial, self.name = paths[name], name in partial, name
+
+            def save(self):
+                saved.append(self.FileName)
+
+        documents = {name: Doc(name) for name in paths}
+        fake_app = types.SimpleNamespace(GuiUp=True, listDocuments=lambda: documents)
+        fake_gui = types.SimpleNamespace(
+            getDocument=lambda name: types.SimpleNamespace(Modified=name in modified))
+        saver, url = _serve_saver(self, {})
+
+        def run(**kwargs) -> dict:
+            saver.code.clear()
+            freecad_session.save_documents(root=root, url=url, **kwargs)
+            out = io.StringIO()
+            with mock.patch.dict(sys.modules, {"FreeCAD": fake_app, "FreeCADGui": fake_gui}), \
+                    contextlib.redirect_stdout(out):
+                exec(saver.code[0], {})
+            return json.loads(out.getvalue().split(freecad_session._SAVED_MARKER, 1)[1])
+
+        plan = run(dry_run=True)
+        self.assertEqual(plan["would_save"], [paths["base"]])
+        self.assertEqual(plan["partial"], [paths["carriage_top"]])
+        self.assertEqual(sorted(plan["protected"]), sorted([paths["rail"], paths["kit"]]))
+        self.assertEqual(plan["unchanged"], [paths["clean"]])
+        self.assertEqual(saved, [])
+        done = run(only=plan["would_save"])
+        self.assertEqual(done["saved"], [paths["base"]])
+        self.assertEqual(saved, [paths["base"]])
+        saved.clear()
+        self.assertEqual(run(only=[])["saved"], [])
+        self.assertEqual(saved, [])
 
     def test_the_command_fails_when_a_save_failed(self):
         result = {"saved": [], "unchanged": [], "unnamed": [], "outside": [],

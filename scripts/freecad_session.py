@@ -68,17 +68,28 @@ print({_DOCS_MARKER!r} + json.dumps(
 #: Printed by the code that saves documents in the open window.
 _SAVED_MARKER = "DOQS_SAVED_DOCUMENTS="
 
-#: Runs inside the window. WANT and ROOT are replaced by Python literals.
-#: Only documents with unsaved changes are saved: a save rewrites the file, so
-#: saving an unchanged document would make its fingerprint look stale.
+#: Runs inside the window. WANT, ROOT, PROTECTED, ONLY and DRY are replaced
+#: by Python literals. Only documents with unsaved changes are saved: a save
+#: rewrites the file, so saving an unchanged document would make its
+#: fingerprint look stale. Never saved: a document FreeCAD loaded only partly,
+#: through a link (a save would write the part without the objects it did not
+#: load), and a document under a parts library or a submodule (FreeCAD marks
+#: those as changed when it loads them through a link; they belong to another
+#: repository). With DRY nothing is saved: "would_save" lists what would be.
 _SAVE_DOCUMENTS = """
 import json, os, FreeCAD
 want = WANT
 root = ROOT
-out = {"saved": [], "unchanged": [], "unnamed": [], "outside": [], "failed": [], "missing": []}
+protected = PROTECTED
+only = ONLY
+dry = DRY
+out = {"saved": [], "would_save": [], "unchanged": [], "unnamed": [], "outside": [],
+       "partial": [], "protected": [], "failed": [], "missing": []}
 gui = None
 if getattr(FreeCAD, "GuiUp", False):
     import FreeCADGui as gui
+def norm(path):
+    return os.path.normcase(os.path.realpath(path))
 matched = False
 for name, doc in FreeCAD.listDocuments().items():
     path = doc.FileName or ""
@@ -88,7 +99,7 @@ for name, doc in FreeCAD.listDocuments().items():
     if not path:
         out["unnamed"].append(name)
         continue
-    if root and not os.path.normcase(os.path.realpath(path)).startswith(root + os.sep):
+    if root and not norm(path).startswith(root + os.sep):
         out["outside"].append(path)
         continue
     modified = True
@@ -96,6 +107,17 @@ for name, doc in FreeCAD.listDocuments().items():
         modified = bool(getattr(gui.getDocument(name), "Modified", True))
     if not modified:
         out["unchanged"].append(path)
+        continue
+    if getattr(doc, "Partial", False):
+        out["partial"].append(path)
+        continue
+    if any(norm(path).startswith(folder + os.sep) for folder in protected):
+        out["protected"].append(path)
+        continue
+    if only is not None and norm(path) not in only:
+        continue
+    if dry:
+        out["would_save"].append(path)
         continue
     try:
         doc.save()
@@ -225,21 +247,64 @@ def open_documents(url: str = RPC_URL, timeout: float = 10.0) -> list[dict]:
     return _ask_window(_LIST_DOCUMENTS, _DOCS_MARKER, url, timeout) or []
 
 
+def protected_folders(root: Path) -> list[Path]:
+    """Folders whose documents ``save_documents`` never saves.
+
+    Every git submodule of ``root`` (from ``.gitmodules``), the tooling
+    folders, and every parts library mounted under ``root``. Their files
+    belong to another repository. FreeCAD marks a library part as changed
+    when it loads it through a link, so a plain "save what changed" saved
+    them; see docs/mistakes/2026-12-15_checks-missed-frames-outside-the-part.md.
+    """
+    from naming_rules import TOOLING_SUBMODULE_NAMES, library_roots
+
+    root = root.resolve()
+    found = [root / name for name in TOOLING_SUBMODULE_NAMES]
+    try:
+        listing = subprocess.run(
+            ["git", "config", "--file", ".gitmodules", "--get-regexp", r"\.path$"],
+            cwd=root, capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        listing = ""
+    for line in listing.splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2:
+            found.append(root / parts[1].strip())
+    found += library_roots(root)
+    unique: list[Path] = []
+    for folder in found:
+        folder = folder.resolve()
+        if folder not in unique:
+            unique.append(folder)
+    return unique
+
+
+def _norm(path: Path | str) -> str:
+    return os.path.normcase(os.path.realpath(str(path)))
+
+
 def save_documents(name: str | None = None, root: Path | None = None,
-                   url: str = RPC_URL, timeout: float = 120.0) -> dict | None:
+                   url: str = RPC_URL, timeout: float = 120.0, *,
+                   only: list[str] | None = None, dry_run: bool = False) -> dict | None:
     """Save the open documents with unsaved changes, in the window itself.
 
     ``name`` limits the save to one document: its name in FreeCAD, its file
-    name, or its path. ``root`` limits it to files inside that folder. A
-    document with no file name is never saved: it needs a name from the
-    person. Returns lists of paths by outcome, or None when the window does
-    not answer.
+    name, or its path. ``root`` limits it to files inside that folder, and
+    keeps the folders of ``protected_folders(root)`` out. A document with no
+    file name is never saved: it needs a name from the person. A document
+    FreeCAD loaded only partly is never saved. ``only`` limits the save to
+    these paths. ``dry_run`` saves nothing and lists the documents it would
+    save under ``would_save``. Returns lists of paths by outcome, or None when
+    the window does not answer.
     """
     if name is not None and name.lower().endswith(".fcstd") and os.sep in str(Path(name)):
         name = os.path.normcase(str(Path(name).resolve()))
-    root_text = os.path.normcase(str(root.resolve())) if root is not None else None
+    root_text = _norm(root) if root is not None else None
+    protected = [_norm(folder) for folder in protected_folders(root)] if root is not None else []
+    wanted = [_norm(path) for path in only] if only is not None else None
     code = (_SAVE_DOCUMENTS.replace("WANT", repr(name)).replace("ROOT", repr(root_text))
-            .replace("MARKER", repr(_SAVED_MARKER)))
+            .replace("PROTECTED", repr(protected)).replace("ONLY", repr(wanted))
+            .replace("DRY", repr(bool(dry_run))).replace("MARKER", repr(_SAVED_MARKER)))
     return _ask_window(code, _SAVED_MARKER, url, timeout)
 
 
@@ -253,11 +318,18 @@ def print_saved(result: dict) -> bool:
         print(f"not saved  {doc}: it has no file name yet. Ask the person where to save it.")
     for path in result.get("outside", []):
         print(f"left alone {path}: outside this repository")
+    for path in result.get("partial", []):
+        print(f"left alone {path}: FreeCAD loaded it only partly, through a link")
+    for path in result.get("protected", []):
+        print(f"left alone {path}: in a parts library or a submodule")
+    for path in result.get("would_save", []):
+        print(f"would save {path}")
     for line in result.get("failed", []):
         print(f"FAILED     {line}")
     for want in result.get("missing", []):
         print(f"FAILED     no open document called {want}")
-    if not any(result.get(key) for key in ("saved", "unchanged", "unnamed", "outside", "failed", "missing")):
+    if not any(result.get(key) for key in ("saved", "would_save", "unchanged", "unnamed", "outside",
+                                             "partial", "protected", "failed", "missing")):
         print("nothing to save: FreeCAD has no document open")
     return not (result.get("failed") or result.get("missing"))
 

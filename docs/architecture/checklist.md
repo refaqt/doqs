@@ -49,7 +49,7 @@ Part of the doqs specification. Start at the [overview](../architecture.md).
 **Validation & commit:**
 
 - [ ] If this is a new repo or a new first-level content directory, run `doqs/scripts/apply_licenses.py` and add a README Licence section
-- [ ] Run `bash doqs.sh pre-pr` (it saves FreeCAD work, then runs `doqs generate` and `doqs check`)
+- [ ] Run `bash doqs.sh pre-pr` (it saves FreeCAD work after a yes, runs `doqs generate` and `doqs check`, and solves each assembly when a FreeCAD window answers)
 - [ ] Before tagging: `doqs/scripts/validate_okh.py --expected-version X.Y.Z`
 - [ ] Run `doqs/scripts/resolve_graph.py` — regenerate `graph/usage-graph.json`
 - [ ] Commit with a conventional commit message

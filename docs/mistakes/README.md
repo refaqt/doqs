@@ -23,5 +23,6 @@ The table below is generated. Update it with `python doqs.py mistakes`.
 | 2026-11-09 | [FreeCADCmd builds did nothing, and turned frames lost their angle](2026-11-09_freecadcmd-builds-skipped-and-frames-lost-their-angle.md) | Check a change to how a build script starts with a real `freecadcmd build_model.py` run, not only with plain Python. Check a change to a frame or a … |
 | 2026-11-30 | [A decision was merged, but the docs that people follow did not change](2026-11-30_decision-without-living-docs.md) | A decision record that changes how people work lands in the same change as the guide, the templates, the scripts and the agent routes it changes. … |
 | 2026-12-03 | [Short view data broke every joint in an assembly](2026-12-03_short-view-data-broke-the-joints.md) | When a tool writes a part of a `.FCStd` that FreeCAD normally writes, start from what FreeCAD wrote and change only what you must. Test it in a … |
+| 2026-12-15 | [The checks missed frames outside the Part and redundant joints](2026-12-15_checks-missed-frames-outside-the-part.md) | **Prove an assembly the way a person opens it: alone, in a fresh session, and with FreeCAD's own list of redundant joints.** A check in a session … |
 
 <!-- mistakes-index:end -->
